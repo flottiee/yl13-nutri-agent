@@ -1,0 +1,17 @@
+# --- Обработка PDF и нарезка чанков (ingest.py, parse_table.py, check_chunks.py) ---
+pymupdf
+
+# --- Поиск и агент (search.py, agent.py, embeddings.py) ---
+# Офлайн-фолбэк поиска (HashingEncoder) работает без внешних зависимостей,
+# поэтому для запуска smoke_test.py ничего доустанавливать не нужно.
+#
+# Для нейросетевых эмбеддингов (рекомендуется для продакшена) раскомментируйте:
+# sentence-transformers>=3.0
+# torch>=2.1            # CPU-сборки достаточно для ~4 тыс. чанков
+#
+# Для LLM (опционально, agent.OpenAIChatClient):
+# openai>=1.30
+#
+# Рекомендуемые модели эмбеддингов: deepvk/USER-bge-m3,
+# intfloat/multilingual-e5-large, BAAI/bge-m3, Qwen/Qwen3-Embedding-0.6B.
+# Обоснование выбора — в embedding_models.md.

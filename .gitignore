@@ -1,9 +1,3 @@
-.env
-.env.*
-!.env.example
-.venv/
-__pycache__/
-*.py[cod]
-.pytest_cache/
-node_modules/
-.DS_Store
+# Файлы с описанием и архитектурой модуля (не отслеживаются git)
+ARCHITECTURE.md
+ARCHITECTURE_SHORT.md
