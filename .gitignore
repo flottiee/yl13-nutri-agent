@@ -1,3 +1,13 @@
 # Файлы с описанием и архитектурой модуля (не отслеживаются git)
 ARCHITECTURE.md
 ARCHITECTURE_SHORT.md
+__pycache__/
+*.pyc
+data/cache/
+*.pkl 
+.env
+.venv/
+venv/
+*.log
+.DS_Store
+Thumbs.db
