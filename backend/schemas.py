@@ -1,0 +1,111 @@
+from typing import Annotated, Literal
+from uuid import UUID
+
+from pydantic import (
+    AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator,
+)
+
+
+class HealthResponse(BaseModel):
+    status: Literal["ok"] = "ok"
+
+
+class ChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    message: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)
+    ]
+
+
+class Source(BaseModel):
+    source: str
+    pages: str | None
+    page: int | None
+
+    @field_validator("pages")
+    @classmethod
+    def normalize_unknown_pages(cls, pages: str | None) -> str | None:
+        return None if pages == "-" else pages
+
+
+class ChatResponse(BaseModel):
+    answer: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+    allowed: bool
+    sources: list[Source]
+
+
+class ErrorResponse(BaseModel):
+    detail: str
+
+
+class DialogCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)
+    ] = "Новый диалог"
+    demo: bool = Field(
+        default=False,
+        description="Добавить тестовые записи памяти и действия при создании",
+    )
+
+
+class Dialog(BaseModel):
+    id: UUID
+    title: str
+    demo: bool
+    created_at: AwareDatetime
+
+
+class Message(BaseModel):
+    id: UUID
+    content: str
+    created_at: AwareDatetime
+
+
+class UserMessage(Message):
+    role: Literal["user"]
+
+
+class AssistantMessage(Message):
+    role: Literal["assistant"]
+    allowed: bool
+    sources: list[Source]
+
+
+HistoryMessage = Annotated[UserMessage | AssistantMessage, Field(discriminator="role")]
+
+
+class MessageExchange(BaseModel):
+    user_message: UserMessage
+    assistant_message: AssistantMessage
+
+
+class MemoryUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    content: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)
+    ]
+
+
+class MemoryItem(BaseModel):
+    id: UUID
+    content: str
+    is_demo: bool
+    updated_at: AwareDatetime
+
+
+class ActionProposal(BaseModel):
+    id: UUID
+    title: str
+    description: str
+    status: Literal["pending", "confirmed", "rejected"]
+    is_demo: bool
+
+
+class ActionDecision(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["confirm", "reject"]
