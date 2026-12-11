@@ -224,6 +224,7 @@ class Retriever:
                 "activity": chunk.get("activity"),
                 "audience": chunk.get("audience"),
                 "priority": meta.get("priority"),
+                "doc_file": meta.get("doc_file"),
                 "doc_title": meta.get("doc_title"),
             })
         return results

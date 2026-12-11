@@ -28,6 +28,7 @@ agent.py — ИИ-агент «тренер-нутрициолог».
 """
 import argparse
 import json
+import logging
 import re
 import sys
 
@@ -281,9 +282,20 @@ class OpenAIChatClient(LLMClient):
     def complete(self, messages, **kwargs):
         response = self.client.chat.completions.create(
             model=self.model, messages=messages,
+            max_tokens=800,
             temperature=kwargs.get("temperature", 0.3),
         )
+
+        usage = response.usage
+        logging.getLogger("uvicorn.error.llm").info(
+            "LLM tokens input=%s output=%s",
+            usage.prompt_tokens if usage else None, usage.completion_tokens if usage else None,
+        )
+        return self.response_text(response)
+
+    def response_text(self, response):
         return response.choices[0].message.content or ""
+
 
 
 class TrainerNutritionistAgent:
