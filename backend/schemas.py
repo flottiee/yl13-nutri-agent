@@ -11,7 +11,7 @@ class HealthResponse(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"message": "Составь план тренировок и рацион на неделю"}]})
 
     message: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=4000)
@@ -19,6 +19,7 @@ class ChatRequest(BaseModel):
 
 
 class Source(BaseModel):
+    url: str | None = Field(default=None, exclude_if=lambda value: value is None)
     source: str
     pages: str | None
     page: int | None
@@ -78,6 +79,7 @@ HistoryMessage = Annotated[UserMessage | AssistantMessage, Field(discriminator="
 
 
 class MessageExchange(BaseModel):
+    pending_action_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     user_message: UserMessage
     assistant_message: AssistantMessage
 
@@ -98,10 +100,15 @@ class MemoryItem(BaseModel):
 
 
 class ActionProposal(BaseModel):
+    kind: Literal["demo", "save_memory", "edit_memory", "delete_memory", "create_order"] = "demo"
+    product_id: str | None = None
+    memory_id: UUID | None = None
+    previous_update: AwareDatetime | None = None
+    order_id: str | None = None
     id: UUID
     title: str
     description: str
-    status: Literal["pending", "confirmed", "rejected"]
+    status: Literal["pending", "confirmed", "rejected", "processing", "unknown", "stale"]
     is_demo: bool
 
 

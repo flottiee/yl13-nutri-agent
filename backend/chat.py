@@ -17,17 +17,21 @@ CHAT_ERRORS = {
 }
 
 
+class ProviderResponseError(Exception):
+    pass
+
+
 def retrieve_task_error(task: asyncio.Task) -> None:
     if not task.cancelled():
         task.exception()
 
 
-async def run_chat(request: Request, message: str) -> ChatResponse:
+async def run_chat(request: Request, message: str, **context) -> ChatResponse:
     state = request.app.state
     if state.chat_task is not None and not state.chat_task.done():
         raise HTTPException(503, "Агент уже обрабатывает запрос")
 
-    task = asyncio.create_task(asyncio.to_thread(state.agent.respond, message))
+    task = asyncio.create_task(asyncio.to_thread(state.agent.respond, message, **context))
     # Retrieve late failures even if the request times out or is cancelled.
     task.add_done_callback(retrieve_task_error)
     state.chat_task = task
@@ -37,7 +41,7 @@ async def run_chat(request: Request, message: str) -> ChatResponse:
     except (TimeoutError, APITimeoutError):
         logger.warning("Chat request timed out")
         raise HTTPException(504, "Агент не успел ответить") from None
-    except APIError as error:
+    except (APIError, ProviderResponseError) as error:
         logger.warning("LLM request failed: %s", type(error).__name__)
         raise HTTPException(502, "Не удалось получить ответ от модели") from None
     except Exception as error:
