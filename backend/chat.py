@@ -1,0 +1,45 @@
+import asyncio
+import logging
+
+from fastapi import HTTPException, Request
+from openai import APIError, APITimeoutError
+
+from .schemas import ChatResponse, ErrorResponse
+
+
+logger = logging.getLogger(__name__)
+
+CHAT_ERRORS = {
+    500: {"model": ErrorResponse, "description": "Ошибка обработки сообщения"},
+    502: {"model": ErrorResponse, "description": "Ошибка провайдера модели"},
+    503: {"model": ErrorResponse, "description": "Агент занят"},
+    504: {"model": ErrorResponse, "description": "Истёк таймаут ответа"},
+}
+
+
+def retrieve_task_error(task: asyncio.Task) -> None:
+    if not task.cancelled():
+        task.exception()
+
+
+async def run_chat(request: Request, message: str) -> ChatResponse:
+    state = request.app.state
+    if state.chat_task is not None and not state.chat_task.done():
+        raise HTTPException(503, "Агент уже обрабатывает запрос")
+
+    task = asyncio.create_task(asyncio.to_thread(state.agent.respond, message))
+    # Retrieve late failures even if the request times out or is cancelled.
+    task.add_done_callback(retrieve_task_error)
+    state.chat_task = task
+    try:
+        result = await asyncio.wait_for(asyncio.shield(task), state.chat_timeout)
+        return ChatResponse.model_validate(result)
+    except (TimeoutError, APITimeoutError):
+        logger.warning("Chat request timed out")
+        raise HTTPException(504, "Агент не успел ответить") from None
+    except APIError as error:
+        logger.warning("LLM request failed: %s", type(error).__name__)
+        raise HTTPException(502, "Не удалось получить ответ от модели") from None
+    except Exception as error:
+        logger.error("Chat request failed: %s", type(error).__name__)
+        raise HTTPException(500, "Ошибка при обработке сообщения") from None
