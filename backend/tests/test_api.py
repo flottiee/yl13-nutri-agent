@@ -6,13 +6,18 @@ import pytest
 from fastapi.testclient import TestClient
 from openai import APIConnectionError, APITimeoutError
 
-from backend import main
+from backend import access, main
 
 
 @pytest.fixture
 def agent(monkeypatch):
-    for variable in ("CHAT_TIMEOUT_SECONDS", "CORS_ORIGINS", "OPENAI_API_KEY"):
+    for variable in (
+        "CHAT_TIMEOUT_SECONDS", "CORS_ORIGINS", "OPENAI_API_KEY", "OPENAI_API_KEY_FILE",
+        "DATABASE_PATH", "REQUIRE_API_AUTH", "API_USERNAME", "API_PASSWORD",
+        "API_PASSWORD_FILE", "API_REQUESTS_PER_MINUTE", "PUBLIC_ORIGIN",
+    ):
         monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("DATABASE_PATH", ":memory:")
     agent = Mock()
     monkeypatch.setattr(main, "build_agent", Mock(return_value=agent))
     return agent
@@ -265,3 +270,95 @@ def test_dialog_openapi_and_cors(agent, monkeypatch):
         })
         assert disallowed.status_code == 400
         assert "Access-Control-Allow-Origin" not in disallowed.headers
+
+
+def test_data_survives_app_restart(agent, monkeypatch, tmp_path):
+    monkeypatch.setenv("DATABASE_PATH", str(tmp_path / "dialogs.sqlite3"))
+    agent.respond.return_value = {
+        "answer": "Ответ", "allowed": True,
+        "sources": [{"source": "Руководство", "pages": "12", "page": 12}],
+    }
+    with TestClient(main.create_app()) as client:
+        dialog = client.post("/api/dialogs", json={"demo": True}).json()
+        cookies = dict(client.cookies)
+        path = f"/api/dialogs/{dialog['id']}"
+        turn = client.post(f"{path}/messages", json={"message": "Тренировка"}).json()
+        item, = client.get(f"{path}/memory").json()
+        memory = f"{path}/memory/{item['id']}"
+        assert client.patch(memory, json={"content": "Тренируюсь утром"}).status_code == 200
+        action = client.get(f"{path}/actions").json()[0]
+        decision = f"{path}/actions/{action['id']}/decision"
+        assert client.put(decision, json={"decision": "confirm"}).status_code == 200
+
+    with TestClient(main.create_app(), cookies=cookies) as client:
+        assert client.get(path).json() == dialog
+        assert client.get(f"{path}/messages").json() == [
+            turn["user_message"], turn["assistant_message"]
+        ]
+        assert client.get(f"{path}/memory").json()[0]["content"] == "Тренируюсь утром"
+        assert client.get(f"{path}/actions").json()[0]["status"] == "confirmed"
+        assert client.delete(memory).status_code == 204
+
+    with TestClient(main.create_app(), cookies=cookies) as client:
+        assert client.get(f"{path}/memory").json() == []
+
+
+def test_team_auth_origin_and_rate_limit(agent, monkeypatch, tmp_path):
+    password = "test-password-for-team-123"
+    secret_file = tmp_path / "api_password"
+    secret_file.write_text(password + "\n")
+    monkeypatch.setenv("API_PASSWORD_FILE", str(secret_file))
+    monkeypatch.setenv("API_PASSWORD", "ignored")
+    monkeypatch.setenv("REQUIRE_API_AUTH", "true")
+    monkeypatch.setenv("PUBLIC_ORIGIN", "https://nutri.flottiee.bond")
+    monkeypatch.setenv("API_REQUESTS_PER_MINUTE", "2")
+    clock = Mock(return_value=100)
+    monkeypatch.setattr(access, "monotonic", clock)
+    origin = "http://localhost:5173"
+    auth = ("team", password)
+
+    with TestClient(main.create_app()) as client:
+        assert client.get("/api/health").status_code == 200
+        assert client.get("/docs").status_code == 401
+        assert client.get("/openapi.json", auth=auth).status_code == 200
+
+        preflight = client.options("/api/dialogs", headers={
+            "Origin": origin,
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type",
+        })
+        assert preflight.status_code == 200
+        assert preflight.headers["Access-Control-Allow-Origin"] == origin
+        assert "Authorization" in preflight.headers["Access-Control-Allow-Headers"]
+
+        blocked = client.get("/api/dialogs", headers={"Origin": origin})
+        assert blocked.status_code == 401
+        assert blocked.headers["WWW-Authenticate"].startswith("Basic ")
+        assert blocked.headers["Access-Control-Allow-Origin"] == origin
+        assert client.post("/api/dialogs", auth=auth, headers={
+            "Origin": "https://unknown.example",
+        }).status_code == 403
+        created = client.post("/api/dialogs", auth=auth, headers={
+            "Origin": "https://nutri.flottiee.bond",
+        })
+        assert created.status_code == 201
+        assert created.headers["Cache-Control"] == "no-store"
+        assert client.get("/api/dialogs", auth=auth).status_code == 200
+
+        limited = client.get("/api/dialogs", auth=auth, headers={"Origin": origin})
+        assert limited.status_code == 429
+        assert limited.headers["Retry-After"] == "60"
+        assert limited.headers["Access-Control-Expose-Headers"] == "Retry-After"
+        assert client.get("/api/health").status_code == 200
+
+        clock.return_value = 160
+        assert client.get("/api/dialogs", auth=auth).status_code == 200
+
+
+def test_required_auth_rejects_empty_secret(agent, monkeypatch, tmp_path):
+    secret_file = tmp_path / "api_password"
+    secret_file.touch()
+    monkeypatch.setenv("API_PASSWORD_FILE", str(secret_file))
+    monkeypatch.setenv("REQUIRE_API_AUTH", "true")
+    with pytest.raises(ValueError, match="Для тестового API требуется пароль"):
+        main.create_app()

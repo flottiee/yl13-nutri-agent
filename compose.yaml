@@ -1,0 +1,62 @@
+name: nutri-agent-server
+
+services:
+  api:
+    build: .
+    ports:
+      - "${NUTRI_BIND_HOST:-127.0.0.1}:${NUTRI_PORT:-18083}:8000"
+    environment:
+      DATABASE_PATH: /var/lib/nutri/dialogs.sqlite3
+      REQUIRE_API_AUTH: "true"
+      API_USERNAME: "${API_USERNAME:-team}"
+      API_PASSWORD_FILE: /run/secrets/api_password
+      API_REQUESTS_PER_MINUTE: "${API_REQUESTS_PER_MINUTE:-60}"
+      PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-https://nutri.flottiee.bond}"
+      CORS_ORIGINS: "${CORS_ORIGINS-http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000}"
+      CHAT_TIMEOUT_SECONDS: "${CHAT_TIMEOUT_SECONDS:-20}"
+      MCP_URL: "${MCP_URL:-}"
+      MCP_TIMEOUT_SECONDS: "${MCP_TIMEOUT_SECONDS:-5}"
+      AGENT_MAX_STEPS: "${AGENT_MAX_STEPS:-2}"
+      RAG_EMBEDDING_MODEL: hashing
+      OPENAI_API_KEY_FILE: /run/secrets/openai_api_key
+      OPENAI_MODEL: "${OPENAI_MODEL:-gpt-4o-mini}"
+      OPENAI_BASE_URL: "${OPENAI_BASE_URL:-}"
+    secrets:
+      - api_password
+      - openai_api_key
+    volumes:
+      - user_data:/var/lib/nutri
+      - rag_index:/app/rag/data/cache
+    restart: unless-stopped
+    mem_limit: 768m
+    cpus: 1.0
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2).close()"
+      interval: 15s
+      timeout: 3s
+      retries: 3
+      start_period: 45s
+
+volumes:
+  user_data:
+  rag_index:
+
+secrets:
+  api_password:
+    file: ./.secrets/api_password
+  openai_api_key:
+    file: ./.secrets/openai_api_key

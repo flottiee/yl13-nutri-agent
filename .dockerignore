@@ -1,0 +1,15 @@
+**
+!Dockerfile
+!backend/
+!backend/*.py
+!backend/requirements.txt
+!rag/
+!rag/agent.py
+!rag/embeddings.py
+!rag/search.py
+!rag/tools.py
+!rag/data/
+!rag/data/chunks_meta.jsonl
+
+!rag/data/docs/
+!rag/data/docs/*.pdf
