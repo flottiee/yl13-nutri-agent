@@ -9,9 +9,7 @@ import { usePageTitle } from "../lib/usePageTitle.js";
 import { useToast } from "../ui/Toast.jsx";
 import Modal from "../ui/Modal.jsx";
 import { Icon, ICONS } from "../ui/Icons.jsx";
-import {
-  getEntries, addEntry, removeEntry, removeDemoEntries, uniqueNames,
-} from "../store/journal.js";
+import { getEntries, addEntry, removeEntry, uniqueNames } from "../store/journal.js";
 
 const KINDS = {
   strength: { label: "Силовые (кг)", unit: "кг", color: "var(--trainer)", secondaryLabel: "Подходы × повторы, напр. 4 × 8" },
@@ -52,8 +50,6 @@ export default function Progress() {
   const chartTitle = currentExercise
     ? `${currentExercise} (${KINDS[kind].unit})`
     : (kind === "strength" ? "Силовые результаты" : "Дистанция пробежек");
-
-  const hasDemoEntries = entries.some((entry) => entry.is_demo);
 
   function confirmRemove(entry) {
     removeEntry(entry.id);
@@ -201,26 +197,7 @@ export default function Progress() {
       <div className="card">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
           <h3 style={{ fontSize: 16, fontWeight: 600 }}>Журнал подходов и дистанций</h3>
-          <div style={{ display: "flex", gap: 10, alignItems: "center", flexWrap: "wrap" }}>
-            {hasDemoEntries ? (
-              <>
-                <span className="demo-tag">есть демо-записи</span>
-                <button
-                  className="btn btn-outline btn-sm"
-                  type="button"
-                  onClick={() => {
-                    removeDemoEntries();
-                    refreshEntries();
-                    toastSuccess("Демо-записи удалены");
-                  }}
-                >
-                  Удалить демо-записи
-                </button>
-              </>
-            ) : (
-              <span className="state-note">Данные хранятся локально в браузере</span>
-            )}
-          </div>
+          <span className="state-note">Данные хранятся локально в браузере</span>
         </div>
         <div className="table-scroll">
           <table className="table-wrap">
@@ -249,7 +226,6 @@ export default function Progress() {
                     <td style={{ fontWeight: 500 }}>
                       {entry.name}{" "}
                       <span className="tag-type">{entry.kind === "strength" ? "Силовая" : "Кардио"}</span>
-                      {entry.is_demo && <span className="demo-tag" style={{ marginLeft: 6 }}>демо</span>}
                     </td>
                     <td className="tabular" style={{ fontWeight: 600 }}>
                       {entry.value} {KINDS[entry.kind].unit}

@@ -6,6 +6,9 @@ from pydantic import (
 )
 
 
+PersonaName = Literal["trainer", "nutri"]
+
+
 class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
 
@@ -50,6 +53,10 @@ class DialogCreate(BaseModel):
         default=False,
         description="Добавить тестовые записи памяти и действия при создании",
     )
+    persona: PersonaName | None = Field(
+        default=None,
+        description="Чат-персона: trainer (тренер) или nutri (нутрициолог)",
+    )
 
 
 class Dialog(BaseModel):
@@ -57,6 +64,7 @@ class Dialog(BaseModel):
     title: str
     demo: bool
     created_at: AwareDatetime
+    persona: PersonaName | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class Message(BaseModel):

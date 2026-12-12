@@ -66,9 +66,12 @@ class DialogStore:
         ).fetchone()
         return Dialog.model_validate_json(row[0]) if row else None
 
-    def list_dialogs(self, owner: str) -> list[Dialog]:
+    def list_dialogs(self, owner: str, persona: str | None = None) -> list[Dialog]:
         rows = self.connection.execute("SELECT payload FROM dialogs WHERE owner=? ORDER BY rowid DESC", (owner,))
-        return [Dialog.model_validate_json(payload) for payload, in rows]
+        dialogs = [Dialog.model_validate_json(payload) for payload, in rows]
+        if persona is not None:
+            dialogs = [dialog for dialog in dialogs if dialog.persona == persona]
+        return dialogs
 
     def append_exchange(self, dialog_id: UUID, exchange: MessageExchange, action=None) -> None:
         with self.connection:

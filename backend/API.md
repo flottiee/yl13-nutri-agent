@@ -6,30 +6,30 @@
 
 ## Маршруты
 
-| Метод и путь | Тело запроса | Успешный ответ |
-| --- | --- | --- |
-| `GET /api/health` | — | `200`, `{"status":"ok"}` |
-| `POST /api/dialogs` | `{"title":"Тренировки","demo":true}`, оба поля опциональны | `201`, `Dialog` |
-| `GET /api/dialogs` | — | `200`, `Dialog[]`, новые первыми |
-| `GET /api/dialogs/{dialog_id}` | — | `200`, `Dialog` |
-| `POST /api/dialogs/{dialog_id}/messages` | `{"message":"Как разминаться перед тренировкой?"}` | `201`, `{user_message, assistant_message}` |
-| `GET /api/dialogs/{dialog_id}/messages` | — | `200`, массив сообщений от старых к новым |
-| `GET /api/dialogs/{dialog_id}/memory` | — | `200`, `MemoryItem[]` |
-| `PATCH /api/dialogs/{dialog_id}/memory/{memory_id}` | `{"content":"Предпочитаю занятия утром"}` | `200`, `ActionProposal` для подтверждения, для демозаписи — `MemoryItem` |
-| `DELETE /api/dialogs/{dialog_id}/memory/{memory_id}` | — | `202`, предложение удаления, для демозаписи — `204` |
-| `GET /api/dialogs/{dialog_id}/actions` | — | `200`, `ActionProposal[]` |
-| `PUT /api/dialogs/{dialog_id}/actions/{action_id}/decision` | `{"decision":"confirm"}` или `{"decision":"reject"}` | `200`, обновлённый `ActionProposal` |
-| `POST /api/chat` | `{"message":"..."}` | `200`, `{answer, allowed, sources}` |
+| Метод и путь                                                | Тело запроса                                                                           | Успешный ответ                                                           |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `GET /api/health`                                           | —                                                                                      | `200`, `{"status":"ok"}`                                                 |
+| `POST /api/dialogs`                                         | `{"title": "Тренировки", "demo": true, "persona": "trainer"}` _(все поля опциональны)_ | `201`, `Dialog`                                                          |
+| `GET /api/dialogs`                                          | Query: `?persona=trainer` или `?persona=nutri` _(опционально)_                         | `200`, `Dialog[]`, новые первыми                                         |
+| `GET /api/dialogs/{dialog_id}`                              | —                                                                                      | `200`, `Dialog`                                                          |
+| `POST /api/dialogs/{dialog_id}/messages`                    | `{"message":"Как разминаться перед тренировкой?"}`                                     | `201`, `{user_message, assistant_message}`                               |
+| `GET /api/dialogs/{dialog_id}/messages`                     | —                                                                                      | `200`, массив сообщений от старых к новым                                |
+| `GET /api/dialogs/{dialog_id}/memory`                       | —                                                                                      | `200`, `MemoryItem[]`                                                    |
+| `PATCH /api/dialogs/{dialog_id}/memory/{memory_id}`         | `{"content":"Предпочитаю занятия утром"}`                                              | `200`, `ActionProposal` для подтверждения, для демозаписи — `MemoryItem` |
+| `DELETE /api/dialogs/{dialog_id}/memory/{memory_id}`        | —                                                                                      | `202`, предложение удаления, для демозаписи — `204`                      |
+| `GET /api/dialogs/{dialog_id}/actions`                      | —                                                                                      | `200`, `ActionProposal[]`                                                |
+| `PUT /api/dialogs/{dialog_id}/actions/{action_id}/decision` | `{"decision":"confirm"}` или `{"decision":"reject"}`                                   | `200`, обновлённый `ActionProposal`                                      |
+| `POST /api/chat`                                            | `{"message":"..."}`                                                                    | `200`, `{answer, allowed, sources}`                                      |
 
 Идентификаторы — UUID, даты — ISO 8601 в UTC. Списки возвращаются целиком,
 пустой список — `[]`. Текстовые поля обрезаются по краям. Максимальная длина
-`title` — 120 символов, `message` — 4000, `content` при редактировании памяти —
-1000. Каждое из этих полей должно содержать хотя бы один символ после обрезки.
+`title` — 120 символов, `message` — 4000, `content` при редактировании памяти — 1000. Каждое из этих полей должно содержать хотя бы один символ после обрезки.
 
 ## Диалоги, история и источники
 
-`Dialog` содержит `id`, `title`, `demo` и `created_at`. При создании без
-параметров заголовок — «Новый диалог», `demo=false`.
+`Dialog` содержит `id`, `title`, `demo`, `created_at` и необязательную
+`persona` (`trainer` — чат тренера, `nutri` — чат нутрициолога). При создании
+без параметров заголовок — «Новый диалог», `demo=false`, `persona` не задана.
 
 Сообщение содержит `id`, `role` (`user` или `assistant`), `content` и
 `created_at`. У `assistant` дополнительно есть `allowed` и `sources`.
@@ -44,10 +44,15 @@
 Агент учитывает до трёх последних пар реплик и до 20 последних подтверждённых фактов сессии.
 `POST /api/chat` работает без диалога и без сохранения истории.
 
+Чаты «тренер» и «нутрициолог» раздельны: диалог создаётся с `persona`, а
+`GET /api/dialogs?persona=…` возвращает только диалоги этой персоны. В диалоге
+с персоной агент отвечает строго в рамках своего профиля (тренер — тренировки,
+нутрициолог — питание), поэтому истории двух чатов не перемешиваются.
+
 Пример элемента `assistant_message.sources`.
 
 ```json
-{"source":"Методические рекомендации","pages":"12–13","page":12}
+{ "source": "Методические рекомендации", "pages": "12–13", "page": 12 }
 ```
 
 Покажите название `source` и `pages`. Если `pages` равен `null`, можно

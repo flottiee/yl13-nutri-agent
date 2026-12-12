@@ -1,15 +1,25 @@
 /** Экран «Главная»: назначение сервиса, возможности и фокус дня. */
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 
 import { useApp } from "../AppContext.jsx";
+import { useAuth } from "../auth/AuthContext.jsx";
 import { usePageTitle } from "../lib/usePageTitle.js";
-import { macroGrams, todayPlanEntry } from "../store/profile.js";
+import {
+  hasNutrition,
+  hasPlan,
+  macroGrams,
+  todayPlanEntry,
+} from "../store/profile.js";
 import { formatNumber, formatWeight } from "../lib/format.js";
 import { Icon, ICONS } from "../ui/Icons.jsx";
 
 function heroVisual(profile) {
-  const grams = macroGrams(profile);
-  const plan = todayPlanEntry(profile);
+  const nutritionReady = hasNutrition(profile);
+  const planReady = hasPlan(profile);
+  const grams = nutritionReady ? macroGrams(profile) : null;
+  const plan = planReady ? todayPlanEntry(profile) : null;
+  const weight = (value) =>
+    value != null && Number.isFinite(Number(value)) ? formatWeight(value) : "—";
 
   return (
     <div className="hero-visual">
@@ -17,24 +27,37 @@ function heroVisual(profile) {
       <div>
         <div className="hero-line">Текущий вес / Цель</div>
         <div className="hero-value tabular">
-          {formatWeight(profile.weight)} → {formatWeight(profile.targetWeight)}
+          {weight(profile.weight)} → {weight(profile.targetWeight)}
         </div>
       </div>
       <div className="hero-divider" />
       <div>
         <div className="hero-line">Ориентир КБЖУ</div>
-        <div className="hero-value-sm tabular">
-          {formatNumber(profile.calories)} ккал · Б{profile.proteinPct} / Ж{profile.fatPct} / У{profile.carbsPct}
-        </div>
-        <div className="hero-line">
-          ≈ {grams.protein} / {grams.fat} / {grams.carbs} г
-        </div>
+        {nutritionReady ? (
+          <>
+            <div className="hero-value-sm tabular">
+              {formatNumber(profile.calories)} ккал · Б{profile.proteinPct} / Ж
+              {profile.fatPct} / У{profile.carbsPct}
+            </div>
+            <div className="hero-line">
+              ≈ {grams.protein} / {grams.fat} / {grams.carbs} г
+            </div>
+          </>
+        ) : (
+          <div className="hero-line">
+            Появится после согласования с нутрициологом
+          </div>
+        )}
       </div>
       <div className="hero-divider" />
       <div>
         <div className="hero-line">По плану сегодня</div>
         <div className="hero-plan">
-          {plan ? plan.title : "План на сегодня не задан — добавьте его в профиле"}
+          {plan
+            ? plan.title
+            : planReady
+              ? "План на сегодня не задан — добавьте его в профиле"
+              : "Появится после согласования с тренером"}
         </div>
       </div>
     </div>
@@ -65,26 +88,53 @@ export default function Home() {
   usePageTitle("Главная");
   const navigate = useNavigate();
   const { profile } = useApp();
+  const { isAuthenticated } = useAuth();
 
   return (
     <div className="screen">
+      {!isAuthenticated && (
+        <div className="card guest-banner">
+          <div>
+            <div className="guest-banner-title">
+              Войдите, чтобы открыть все разделы
+            </div>
+            <p className="guest-banner-text">
+              Чаты с AI-тренером и нутрициологом, трекинг прогресса и профиль
+              доступны после входа в аккаунт.
+            </p>
+          </div>
+          <Link className="btn btn-primary" to="/login">
+            Войти или создать аккаунт
+          </Link>
+        </div>
+      )}
       <div className="hero-card">
         <div>
           <div className="hero-tag">
             <span className="dot" style={{ color: "var(--nutri)" }} />
             AI-Нутрициолог + Персональный Тренер
           </div>
-          <h1 className="hero-title">Умное ведение формы и питания без рутины</h1>
+          <h1 className="hero-title">
+            Умное ведение формы и питания без рутины
+          </h1>
           <p className="hero-desc">
-            AURA Fit объединяет двух специализированных AI-наставников в одном минималистичном пространстве.{" "}
-            Сервис создан, чтобы вы достигали спортивной цели системно: получали точные планы тренировок,{" "}
-            фиксировали реальный прогресс и держали баланс питания — без утомительного взвешивания каждого блюда.
+            AURA Fit объединяет двух специализированных AI-наставников в одном
+            минималистичном пространстве. Сервис создан, чтобы вы достигали
+            спортивной цели системно: получали точные планы тренировок,{" "}
+            фиксировали реальный прогресс и держали баланс питания — без
+            утомительного взвешивания каждого блюда.
           </p>
           <div className="hero-actions">
-            <button className="btn btn-primary" onClick={() => navigate("/trainer")}>
+            <button
+              className="btn btn-primary"
+              onClick={() => navigate("/trainer")}
+            >
               Написать тренеру
             </button>
-            <button className="btn btn-outline" onClick={() => navigate("/nutri")}>
+            <button
+              className="btn btn-outline"
+              onClick={() => navigate("/nutri")}
+            >
               Спросить нутрициолога
             </button>
           </div>
@@ -93,9 +143,20 @@ export default function Home() {
       </div>
 
       <div>
-        <div style={{ marginBottom: 14, display: "flex", justifyContent: "space-between", alignItems: "baseline", flexWrap: "wrap", gap: 8 }}>
+        <div
+          style={{
+            marginBottom: 14,
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "baseline",
+            flexWrap: "wrap",
+            gap: 8,
+          }}
+        >
           <h2 className="section-title">Возможности платформы</h2>
-          <span className="state-note">Нажмите на карточку, чтобы перейти в раздел</span>
+          <span className="state-note">
+            Нажмите на карточку, чтобы перейти в раздел
+          </span>
         </div>
         <div className="grid-2" style={{ marginBottom: 24 }}>
           {featureCard(
@@ -138,27 +199,32 @@ export default function Home() {
       </div>
 
       <div className="card">
-        <div className="label" style={{ marginBottom: 16 }}>Как устроена работа в сервисе</div>
+        <div className="label" style={{ marginBottom: 16 }}>
+          Как устроена работа в сервисе
+        </div>
         <div className="grid-3">
           <div>
             <div className="step-num">1</div>
             <div className="step-title">Задайте цель в профиле</div>
             <p className="step-text">
-              Укажите текущий вес и желаемый результат — сервис рассчитает ориентир КБЖУ и план недели.
+              Укажите текущий вес и желаемый результат — сервис рассчитает
+              ориентир КБЖУ и план недели.
             </p>
           </div>
           <div>
             <div className="step-num">2</div>
             <div className="step-title">Советуйтесь с AI-экспертами</div>
             <p className="step-text">
-              У тренера и нутрициолога отдельные чаты: задавайте вопросы о тренировках и рационе в подходящем разделе.
+              У тренера и нутрициолога отдельные чаты: задавайте вопросы о
+              тренировках и рационе в подходящем разделе.
             </p>
           </div>
           <div>
             <div className="step-num">3</div>
             <div className="step-title">Фиксируйте результаты</div>
             <p className="step-text">
-              Записывайте веса, повторы и километры во вкладке «Прогресс», чтобы видеть динамику и растить нагрузку.
+              Записывайте веса, повторы и километры во вкладке «Прогресс», чтобы
+              видеть динамику и растить нагрузку.
             </p>
           </div>
         </div>

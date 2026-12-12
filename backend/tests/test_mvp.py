@@ -233,6 +233,15 @@ def test_old_edit_cannot_overwrite_newer_confirmation(team):
         assert client.get(path + "/memory").json()[0]["content"] == "Занимаюсь вечером"
 
 
+def test_persona_keeps_chat_within_single_agent(team):
+    with TestClient(main.create_app()) as client:
+        trainer = client.post("/api/dialogs", json={"persona": "trainer"}).json()
+        # Запрос про питание в чате тренера обслуживает тренерский агент,
+        # а не нутрициолог — истории двух чатов не пересекаются.
+        answer = message(client, f"/api/dialogs/{trainer['id']}", "Рацион на день")
+        assert "Занятия дома" in answer["content"]
+
+
 def test_followup_receives_previous_plan_without_other_dialog_history(team):
     with TestClient(main.create_app()) as client:
         path = dialog(client)

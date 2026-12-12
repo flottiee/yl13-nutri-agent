@@ -4,7 +4,9 @@
 // /api на backend (см. vite.config.js) — работает на любом порту без CORS.
 // Для production-сборки укажите адрес backend через VITE_API_URL (.env.local)
 // либо оставьте по умолчанию http://127.0.0.1:8000 рядом с локальным backend.
-const BASE_URL = import.meta.env.VITE_API_URL || (import.meta.env.DEV ? "" : "http://127.0.0.1:8000");
+const BASE_URL =
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.DEV ? "" : "http://127.0.0.1:8000");
 
 export class ApiError extends Error {
   constructor(status, message) {
@@ -16,7 +18,10 @@ export class ApiError extends Error {
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 
-async function request(path, { method = "GET", body, timeoutMs = DEFAULT_TIMEOUT_MS } = {}) {
+async function request(
+  path,
+  { method = "GET", body, timeoutMs = DEFAULT_TIMEOUT_MS } = {},
+) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -24,7 +29,11 @@ async function request(path, { method = "GET", body, timeoutMs = DEFAULT_TIMEOUT
   try {
     response = await fetch(BASE_URL + path, {
       method,
-      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      // Сессия задаётся HttpOnly cookie `nutri_session` (см. backend/API.md),
+      // поэтому cookie нужно отправлять и при cross-origin запросах.
+      credentials: "include",
+      headers:
+        body === undefined ? undefined : { "Content-Type": "application/json" },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal,
     });
@@ -32,7 +41,10 @@ async function request(path, { method = "GET", body, timeoutMs = DEFAULT_TIMEOUT
     if (controller.signal.aborted) {
       throw new ApiError(0, "Превышено время ожидания ответа сервера");
     }
-    throw new ApiError(0, `Не удалось связаться с сервером${BASE_URL ? ` (${BASE_URL})` : ""}. Запустите backend — инструкция в README.`);
+    throw new ApiError(
+      0,
+      `Не удалось связаться с сервером${BASE_URL ? ` (${BASE_URL})` : ""}. Запустите backend — инструкция в README.`,
+    );
   } finally {
     clearTimeout(timer);
   }
@@ -50,7 +62,9 @@ async function request(path, { method = "GET", body, timeoutMs = DEFAULT_TIMEOUT
     const detail = data?.detail;
     const message = Array.isArray(detail)
       ? detail.map((item) => item.msg).join("; ")
-      : (typeof detail === "string" ? detail : `Ошибка ${response.status}`);
+      : typeof detail === "string"
+        ? detail
+        : `Ошибка ${response.status}`;
     throw new ApiError(response.status, message);
   }
 
@@ -60,10 +74,16 @@ async function request(path, { method = "GET", body, timeoutMs = DEFAULT_TIMEOUT
 export const api = {
   health: () => request("/api/health", { timeoutMs: 5000 }),
 
-  listDialogs: () => request("/api/dialogs"),
+  listDialogs: (persona) =>
+    request(
+      `/api/dialogs${persona ? `?persona=${encodeURIComponent(persona)}` : ""}`,
+    ),
 
-  createDialog: (title, demo = false) =>
-    request("/api/dialogs", { method: "POST", body: { title, demo } }),
+  createDialog: (title, demo = false, persona) =>
+    request("/api/dialogs", {
+      method: "POST",
+      body: { title, demo, ...(persona ? { persona } : {}) },
+    }),
 
   listMessages: (dialogId) => request(`/api/dialogs/${dialogId}/messages`),
 
@@ -83,7 +103,9 @@ export const api = {
     }),
 
   deleteMemory: (dialogId, memoryId) =>
-    request(`/api/dialogs/${dialogId}/memory/${memoryId}`, { method: "DELETE" }),
+    request(`/api/dialogs/${dialogId}/memory/${memoryId}`, {
+      method: "DELETE",
+    }),
 
   listActions: (dialogId) => request(`/api/dialogs/${dialogId}/actions`),
 

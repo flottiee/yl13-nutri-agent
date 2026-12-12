@@ -1,47 +1,94 @@
 /** Левое меню: навигация, переключатель темы, карточка пользователя. */
-import { NavLink, Link } from "react-router-dom";
+import { NavLink, Link, useNavigate } from "react-router-dom";
 
 import { useApp } from "../AppContext.jsx";
+import { useAuth } from "../auth/AuthContext.jsx";
 import { initials, formatWeight } from "../lib/format.js";
 import { Icon, ICONS } from "../ui/Icons.jsx";
 
+// Разделы с public: true доступны без входа — сейчас это только «Главная».
 const NAV_ITEMS = [
-  { to: "/home", icon: ICONS.home, label: "Главная", title: "Главная" },
-  { to: "/trainer", icon: ICONS.trainer, label: "AI-Тренер", title: "AI-Тренер" },
-  { to: "/nutri", icon: ICONS.nutri, label: "AI-Нутрициолог", title: "AI-Нутрициолог" },
+  {
+    to: "/home",
+    icon: ICONS.home,
+    label: "Главная",
+    title: "Главная",
+    public: true,
+  },
+  {
+    to: "/trainer",
+    icon: ICONS.trainer,
+    label: "AI-Тренер",
+    title: "AI-Тренер",
+  },
+  {
+    to: "/nutri",
+    icon: ICONS.nutri,
+    label: "AI-Нутрициолог",
+    title: "AI-Нутрициолог",
+  },
   { to: "/progress", icon: ICONS.chart, label: "Прогресс", title: "Прогресс" },
   { to: "/profile", icon: ICONS.user, label: "Профиль", title: "Профиль" },
 ];
 
 export default function Sidebar() {
-  const { theme, toggleTheme, profile } = useApp();
+  const { theme, toggleTheme, sidebarCollapsed, toggleSidebar, profile } =
+    useApp();
+  const { isAuthenticated, user, logout } = useAuth();
+  const navigate = useNavigate();
+
+  const items = NAV_ITEMS.filter((item) => item.public || isAuthenticated);
+
+  function handleLogout() {
+    logout();
+    navigate("/home");
+  }
 
   return (
-    <aside className="sidebar">
+    <aside className={`sidebar${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
       <div>
-        <Link className="brand" to="/home">
-          <div className="brand-mark">A</div>
-          <span>AURA Fit</span>
-        </Link>
+        <div className="sidebar-head">
+          <Link className="brand" to="/home">
+            <div className="brand-mark">A</div>
+            <span className="sidebar-label">AURA Fit</span>
+          </Link>
+          <button
+            className="btn-icon sidebar-collapse"
+            type="button"
+            title={sidebarCollapsed ? "Развернуть меню" : "Свернуть меню"}
+            aria-label={sidebarCollapsed ? "Развернуть меню" : "Свернуть меню"}
+            aria-expanded={!sidebarCollapsed}
+            onClick={toggleSidebar}
+          >
+            <Icon paths={ICONS.panel} size={18} />
+          </button>
+        </div>
 
         <div className="nav-section-label">Навигация</div>
         <nav className="nav-list">
-          {NAV_ITEMS.map((item) => (
+          {items.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
               title={item.title}
-              className={({ isActive }) => `nav-item${isActive ? " active" : ""}`}
+              className={({ isActive }) =>
+                `nav-item${isActive ? " active" : ""}`
+              }
             >
               <Icon paths={item.icon} size={20} />
-              <span>{item.label}</span>
+              <span className="sidebar-label">{item.label}</span>
             </NavLink>
           ))}
         </nav>
       </div>
 
       <div className="sidebar-bottom">
-        <button className="theme-toggle" type="button" title="Переключить тему" onClick={toggleTheme}>
+        <button
+          className="theme-toggle"
+          type="button"
+          title="Переключить тему"
+          onClick={toggleTheme}
+        >
           <span className="theme-toggle-left">
             <Icon paths={theme === "dark" ? ICONS.sun : ICONS.moon} />
             <span className="theme-label">
@@ -51,15 +98,41 @@ export default function Sidebar() {
           <span className="switch-pill" aria-hidden="true"></span>
         </button>
 
-        <Link className="sidebar-footer" to="/profile">
-          <div className="avatar">{initials(profile.name)}</div>
-          <div className="sidebar-user-info">
-            <div className="sidebar-user-name">{profile.name || "Профиль не задан"}</div>
-            <div className="sidebar-user-goal">
-              {profile.targetWeight ? `Цель: ${formatWeight(profile.targetWeight)}` : ""}
-            </div>
-          </div>
-        </Link>
+        {isAuthenticated ? (
+          <>
+            <Link className="sidebar-footer" to="/profile" title={user.email}>
+              <div className="avatar">{initials(user.name)}</div>
+              <div className="sidebar-user-info">
+                <div className="sidebar-user-name">
+                  {user.name || "Аккаунт"}
+                </div>
+                <div className="sidebar-user-goal">
+                  {profile.targetWeight
+                    ? `Цель: ${formatWeight(profile.targetWeight)}`
+                    : user.email}
+                </div>
+              </div>
+            </Link>
+            <button
+              className="btn btn-outline btn-sm sidebar-logout"
+              type="button"
+              title="Выйти"
+              onClick={handleLogout}
+            >
+              <Icon paths={ICONS.logout} size={16} />
+              <span className="sidebar-label">Выйти</span>
+            </button>
+          </>
+        ) : (
+          <Link
+            className="btn btn-primary sidebar-login"
+            to="/login"
+            title="Войти"
+          >
+            <Icon paths={ICONS.login} size={16} />
+            <span className="sidebar-label">Войти</span>
+          </Link>
+        )}
       </div>
     </aside>
   );

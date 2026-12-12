@@ -1,7 +1,8 @@
 /**
  * Экран чата с AI-агентом. Используется дважды: как «AI-Тренер» и
  * «AI-Нутрициолог» (persona — конфигурация из chat/personas.js).
- * В backend один агент, поэтому список диалогов у обоих экранов общий.
+ * У каждой персоны свои диалоги и история: persona передаётся в backend
+ * (создание диалога и фильтр списка), поэтому чаты не пересекаются.
  */
 import { useEffect, useRef, useState } from "react";
 
@@ -15,7 +16,11 @@ import Modal from "../ui/Modal.jsx";
 import { Icon, ICONS } from "../ui/Icons.jsx";
 
 function sourceLabel(source) {
-  const pages = source.pages ?? (source.page !== null && source.page !== undefined ? String(source.page) : null);
+  const pages =
+    source.pages ??
+    (source.page !== null && source.page !== undefined
+      ? String(source.page)
+      : null);
   return pages ? `${source.source} · стр. ${pages}` : source.source;
 }
 
@@ -26,6 +31,22 @@ function personaColorVars(persona) {
   };
 }
 
+// Реестр диалогов текущего аккаунта. Backend-сессия (cookie) общая для всех
+// аккаунтов в одном браузере, поэтому список с сервера фильтруем по id, которые
+// создал именно этот пользователь: до появления backend-авторизации это
+// разделяет чаты разных аккаунтов на клиенте.
+const REGISTRY_KEY = "chat.dialogs";
+
+function readOwnedDialogs() {
+  const ids = loadJSON(REGISTRY_KEY, []);
+  return Array.isArray(ids) ? ids : [];
+}
+
+function rememberOwnedDialog(id) {
+  const ids = readOwnedDialogs();
+  if (!ids.includes(id)) saveJSON(REGISTRY_KEY, [id, ...ids]);
+}
+
 export default function Chat({ persona }) {
   usePageTitle(persona.screenTitle);
   const { toastSuccess, toastError } = useToast();
@@ -33,7 +54,9 @@ export default function Chat({ persona }) {
   const [dialogs, setDialogs] = useState([]);
   const [loadError, setLoadError] = useState(null);
   const [connection, setConnection] = useState("ok");
-  const [dialogId, setDialogId] = useState(() => loadJSON(`chat.${persona.key}`, null));
+  const [dialogId, setDialogId] = useState(() =>
+    loadJSON(`chat.${persona.key}`, null),
+  );
   const [history, setHistory] = useState(null); // null = загрузка
   const [historyError, setHistoryError] = useState(null);
   const [optimistic, setOptimistic] = useState(null); // { text, at } во время ожидания ответа
@@ -65,7 +88,13 @@ export default function Chat({ persona }) {
 
   async function refreshDialogs() {
     try {
-      const list = (await api.listDialogs()) ?? [];
+      const owned = new Set(readOwnedDialogs());
+      const list = ((await api.listDialogs(persona.key)) ?? [])
+        // Только диалоги, созданные текущим аккаунтом: общая cookie backend
+        // иначе показала бы переписку всех аккаунтов браузера.
+        .filter((dialog) => owned.has(dialog.id))
+        // И только этой персоны — на случай backend без фильтра.
+        .filter((dialog) => !dialog.persona || dialog.persona === persona.key);
       setDialogs(list);
       setLoadError(null);
       setConnection("ok");
@@ -87,7 +116,7 @@ export default function Chat({ persona }) {
   async function loadMessages(id, { silent = false } = {}) {
     if (!silent) setHistory(null);
 
-    if (!id) {
+    if (!id || !readOwnedDialogs().includes(id)) {
       setHistory([]);
       setHistoryError(null);
       return;
@@ -103,7 +132,7 @@ export default function Chat({ persona }) {
   }
 
   async function loadPanel(id = dialogIdRef.current) {
-    if (!id) {
+    if (!id || !readOwnedDialogs().includes(id)) {
       setMemory([]);
       setActions([]);
       setPanelError(null);
@@ -126,10 +155,29 @@ export default function Chat({ persona }) {
     }
   }
 
-  // Первичная загрузка и перезагрузка при смене диалога.
+  // На узких экранах (<1101px) панель становится шторкой поверх чата:
+  // если окно сузили при открытой панели — закрываем, чтобы она не перекрывала чат.
   useEffect(() => {
+    const media = window.matchMedia("(min-width: 1101px)");
+    const onChange = (event) => {
+      if (!event.matches) setPanelOpen(false);
+    };
+    media.addEventListener("change", onChange);
+    return () => media.removeEventListener("change", onChange);
+  }, []);
+
+  // Первичная загрузка и перезагрузка при смене персоны: у тренера и
+  // нутрициолога разные списки диалогов и разные сохранённые id.
+  useEffect(() => {
+    const saved = loadJSON(`chat.${persona.key}`, null);
+    dialogIdRef.current = saved;
+    setDialogId(saved);
+    setDialogs([]);
+    setHistory(null);
+    setMemory([]);
+    setActions([]);
     refreshDialogs();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [persona.key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     loadMessages(dialogId);
@@ -147,7 +195,12 @@ export default function Chat({ persona }) {
 
   async function createDialog(title) {
     try {
-      const dialog = await api.createDialog(title.trim() || persona.defaultTitle);
+      const dialog = await api.createDialog(
+        title.trim() || persona.defaultTitle,
+        false,
+        persona.key,
+      );
+      rememberOwnedDialog(dialog.id);
       dialogIdRef.current = dialog.id;
       saveJSON(`chat.${persona.key}`, dialog.id);
       setDialogId(dialog.id); // смена id вызовет загрузку истории и панели
@@ -197,7 +250,9 @@ export default function Chat({ persona }) {
   async function decide(action, decision) {
     try {
       await api.decideAction(dialogIdRef.current, action.id, decision);
-      toastSuccess(decision === "confirm" ? "Действие подтверждено" : "Действие отклонено");
+      toastSuccess(
+        decision === "confirm" ? "Действие подтверждено" : "Действие отклонено",
+      );
     } catch (error) {
       toastError(error); // например, 409: по действию уже приняли другое решение
     }
@@ -241,7 +296,10 @@ export default function Chat({ persona }) {
     }
 
     return (
-      <div className={`msg ai${message.allowed === false ? " msg-blocked" : ""}`} key={message.id}>
+      <div
+        className={`msg ai${message.allowed === false ? " msg-blocked" : ""}`}
+        key={message.id}
+      >
         <div className="msg-time">{formatTime(message.created_at)}</div>
         {message.allowed === false && (
           <span className="agent-pill pill-warning">Вне компетенции</span>
@@ -254,7 +312,11 @@ export default function Chat({ persona }) {
         {message.sources?.length > 0 && (
           <div className="msg-sources">
             {message.sources.map((source, index) => (
-              <span className="tag-type" title={sourceLabel(source)} key={index}>
+              <span
+                className="tag-type"
+                title={sourceLabel(source)}
+                key={index}
+              >
                 {"📄 "}
                 {sourceLabel(source)}
               </span>
@@ -321,7 +383,9 @@ export default function Chat({ persona }) {
         <h3 style={{ fontSize: 16 }}>
           {loadError ? "Не удалось загрузить диалоги" : "Начните диалог"}
         </h3>
-        <p style={{ fontSize: 14, color: "var(--text-muted)", lineHeight: 1.6 }}>
+        <p
+          style={{ fontSize: 14, color: "var(--text-muted)", lineHeight: 1.6 }}
+        >
           {loadError
             ? loadError.message
             : `Задайте вопрос — ${persona.key === "trainer" ? "программа, техника, рабочие веса" : "рацион, КБЖУ, выбор блюд"}. Ответы агент даёт с опорой на базу знаний и указывает источники.`}
@@ -347,12 +411,15 @@ export default function Chat({ persona }) {
 
   function renderMemoryList() {
     if (panelError) {
-      return <div className="empty-state">Не удалось загрузить: {panelError}</div>;
+      return (
+        <div className="empty-state">Не удалось загрузить: {panelError}</div>
+      );
     }
     if (!memory.length) {
       return (
         <div className="empty-state">
-          Записей памяти пока нет. Здесь появятся факты, которые агент считает важными для диалога.
+          Записей памяти пока нет. Здесь появятся факты, которые агент считает
+          важными для диалога.
         </div>
       );
     }
@@ -379,7 +446,9 @@ export default function Chat({ persona }) {
               <button
                 className="btn btn-primary btn-sm"
                 type="button"
-                onClick={() => saveMemoryEdit(item, editTextareaRef.current?.value ?? "")}
+                onClick={() =>
+                  saveMemoryEdit(item, editTextareaRef.current?.value ?? "")
+                }
               >
                 Сохранить
               </button>
@@ -422,7 +491,14 @@ export default function Chat({ persona }) {
   function renderActionCard(action) {
     return (
       <div className="action-card" key={action.id}>
-        <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+        <div
+          style={{
+            display: "flex",
+            gap: 8,
+            alignItems: "center",
+            flexWrap: "wrap",
+          }}
+        >
           <div className="action-title">{action.title}</div>
           {action.is_demo && <span className="demo-tag">демо</span>}
         </div>
@@ -434,7 +510,8 @@ export default function Chat({ persona }) {
               type="button"
               onClick={() => decide(action, "confirm")}
             >
-              <Icon paths={ICONS.check} size={13} strokeWidth={2.5} /> Подтвердить
+              <Icon paths={ICONS.check} size={13} strokeWidth={2.5} />{" "}
+              Подтвердить
             </button>
             <button
               className="btn btn-danger btn-sm"
@@ -447,7 +524,12 @@ export default function Chat({ persona }) {
         ) : (
           <span
             className="plan-status"
-            style={{ color: action.status === "confirmed" ? "var(--nutri)" : "var(--text-light)" }}
+            style={{
+              color:
+                action.status === "confirmed"
+                  ? "var(--nutri)"
+                  : "var(--text-light)",
+            }}
           >
             {action.status === "confirmed" ? "Подтверждено" : "Отклонено"}
           </span>
@@ -466,23 +548,27 @@ export default function Chat({ persona }) {
     }
     if (panelTab === "memory") return renderMemoryList();
     if (panelError) {
-      return <div className="empty-state">Не удалось загрузить: {panelError}</div>;
+      return (
+        <div className="empty-state">Не удалось загрузить: {panelError}</div>
+      );
     }
     if (!actions.length) {
       return (
         <div className="empty-state">
-          Предложений действий пока нет. Когда агент предложит что-то сохранить или настроить,
-          карточка появится здесь.
+          Предложений действий пока нет. Когда агент предложит что-то сохранить
+          или настроить, карточка появится здесь.
         </div>
       );
     }
     return actions.map(renderActionCard);
   }
 
-  const pendingCount = actions.filter((action) => action.status === "pending").length;
+  const pendingCount = actions.filter(
+    (action) => action.status === "pending",
+  ).length;
 
   return (
-    <div className="screen">
+    <div className="screen screen-chat">
       <div className="page-header" style={{ marginBottom: 18 }}>
         <div>
           <h1 className="page-title">{persona.screenTitle}</h1>
@@ -617,17 +703,34 @@ export default function Chat({ persona }) {
             >
               Действия
             </button>
+            <button
+              className="btn-icon panel-close"
+              type="button"
+              title="Закрыть панель"
+              aria-label="Закрыть панель"
+              onClick={() => setPanelOpen(false)}
+            >
+              <Icon paths={ICONS.cross} size={16} strokeWidth={2.2} />
+            </button>
           </div>
           <div className="panel-body">{renderPanelBody()}</div>
         </aside>
       </div>
+
+      {/* Затемнение под шторкой панели на узких экранах (клик закрывает). */}
+      <div
+        className={`panel-backdrop${panelOpen ? " visible" : ""}`}
+        onClick={() => setPanelOpen(false)}
+        aria-hidden="true"
+      />
 
       {modal?.type === "new-dialog" && (
         <Modal title="Новый диалог" onClose={() => setModal(null)}>
           <form
             onSubmit={(event) => {
               event.preventDefault();
-              const value = new FormData(event.currentTarget).get("title") ?? "";
+              const value =
+                new FormData(event.currentTarget).get("title") ?? "";
               setModal(null);
               createDialog(String(value));
             }}
@@ -647,7 +750,11 @@ export default function Chat({ persona }) {
               />
             </div>
             <div className="form-actions">
-              <button className="btn btn-outline" type="button" onClick={() => setModal(null)}>
+              <button
+                className="btn btn-outline"
+                type="button"
+                onClick={() => setModal(null)}
+              >
                 Отмена
               </button>
               <button className="btn btn-primary" type="submit">
@@ -661,13 +768,22 @@ export default function Chat({ persona }) {
       {modal?.type === "delete-memory" && (
         <Modal title="Удаление записи" onClose={() => setModal(null)}>
           <div>
-            <p style={{ fontSize: 14, color: "var(--text-muted)", lineHeight: 1.5 }}>
-              Удалить запись «
-              {modal.item.content.slice(0, 80)}
+            <p
+              style={{
+                fontSize: 14,
+                color: "var(--text-muted)",
+                lineHeight: 1.5,
+              }}
+            >
+              Удалить запись «{modal.item.content.slice(0, 80)}
               {modal.item.content.length > 80 ? "…" : ""}»?
             </p>
             <div className="form-actions">
-              <button className="btn btn-outline" type="button" onClick={() => setModal(null)}>
+              <button
+                className="btn btn-outline"
+                type="button"
+                onClick={() => setModal(null)}
+              >
                 Отмена
               </button>
               <button

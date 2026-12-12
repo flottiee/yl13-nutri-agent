@@ -151,6 +151,23 @@ def test_dialog_history_and_sources(agent):
     agent.respond.assert_called_once_with("Тренировка дома")
 
 
+def test_dialog_persona_is_stored_and_filters_list(agent):
+    agent.respond.return_value = {"answer": "ok", "allowed": True, "sources": []}
+    with TestClient(main.create_app()) as client:
+        trainer = client.post("/api/dialogs", json={"persona": "trainer"}).json()
+        nutri = client.post("/api/dialogs", json={"persona": "nutri"}).json()
+        plain = client.post("/api/dialogs").json()
+        assert trainer["persona"] == "trainer" and nutri["persona"] == "nutri"
+        assert "persona" not in plain
+        assert client.get("/api/dialogs?persona=trainer").json() == [trainer]
+        assert client.get("/api/dialogs?persona=nutri").json() == [nutri]
+        assert client.get("/api/dialogs").json() == [plain, nutri, trainer]
+        assert client.post(f"/api/dialogs/{trainer['id']}/messages", json={"message": "Привет"}).status_code == 201
+        assert client.post("/api/dialogs", json={"persona": "coach"}).status_code == 422
+
+    agent.respond.assert_called_once_with("Привет", persona="trainer")
+
+
 def test_failed_message_leaves_history_empty_and_agent_refusal_is_stored(agent):
     agent.respond.side_effect = [
         RuntimeError("internal detail"),

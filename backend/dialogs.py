@@ -75,7 +75,8 @@ async def create_dialog(
     store: Store, owner: Owner, body: Annotated[DialogCreate, Body()] = DialogCreate()
 ) -> Dialog:
     dialog = Dialog(
-        id=uuid4(), title=body.title, demo=body.demo, created_at=datetime.now(timezone.utc)
+        id=uuid4(), title=body.title, demo=body.demo, created_at=datetime.now(timezone.utc),
+        persona=body.persona,
     )
     memory, actions = demo_data(dialog) if dialog.demo else ([], [])
     store.create_dialog(owner, dialog, memory, actions)
@@ -83,8 +84,8 @@ async def create_dialog(
 
 
 @router.get("", tags=["Диалоги"])
-async def list_dialogs(store: Store, owner: Owner) -> list[Dialog]:
-    return store.list_dialogs(owner)
+async def list_dialogs(store: Store, owner: Owner, persona: str | None = None) -> list[Dialog]:
+    return store.list_dialogs(owner, persona)
 
 
 @router.get("/{dialog_id}", tags=["Диалоги"], responses=NOT_FOUND)
@@ -105,6 +106,8 @@ async def send_message(
     memory = [item.content for item in store.profile(owner, limit=20)]
     history = store.recent(dialog.id)
     context = {"memory": memory, "history": history} if memory or history else {}
+    if dialog.persona:
+        context["persona"] = dialog.persona
     result = await run_chat(request, body.message, **context)
     proposal = None
     if result.allowed and not suspicious(body.message):
