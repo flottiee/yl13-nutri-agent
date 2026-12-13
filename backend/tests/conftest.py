@@ -14,7 +14,7 @@ def provider(monkeypatch, tmp_path):
             (
                 "API_",
                 "REQUIRE_API_",
-                "OPENAI_", "LLM_MODE",
+                "OPENAI_", "LLM_MODE", "LIVE_CHAT_",
                 "YANDEX_",
                 "MCP_",
                 "CORS_",

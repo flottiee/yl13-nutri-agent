@@ -10,6 +10,7 @@ from pydantic import (
     Field,
     SecretStr,
     StringConstraints,
+    TypeAdapter,
     model_validator,
 )
 
@@ -46,6 +47,7 @@ class Settings(BaseModel):
     api_username: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._-]+$")] = "team"
     api_password: SecretStr | None = None
     api_requests_per_minute: int = Field(default=60, ge=1, le=10000)
+    live_chat_requests_per_day: int = Field(default=200, ge=1, le=100000)
     mcp_url: str | None = None
     mcp_timeout: float = Field(default=5, gt=0, le=60)
     max_steps: int = Field(default=2, ge=1, le=2)
@@ -66,10 +68,11 @@ class Settings(BaseModel):
 
     @model_validator(mode="after")
     def validate_auth(self):
-        if self.require_api_auth and self.api_password is None:
-            raise ValueError("Для тестового API требуется пароль")
-        if self.api_password is not None and len(self.api_password.get_secret_value()) < 24:
-            raise ValueError("Пароль тестового API должен содержать минимум 24 символа")
+        if self.require_api_auth:
+            if self.api_password is None:
+                raise ValueError("Для тестового API требуется пароль")
+            if len(self.api_password.get_secret_value()) < 24:
+                raise ValueError("Пароль тестового API должен содержать минимум 24 символа")
         for origin in [self.public_origin, self.frontend_url, *self.cors_origins]:
             validate_origin(origin, self.secure)
         if self.redirect_uri != self.public_origin + "/auth/callback":
@@ -105,6 +108,7 @@ def load_settings() -> Settings:
     origins = [origin.strip() for origin in os.getenv("CORS_ORIGINS", "").split(",")]
     origins.extend([public_origin, frontend])
     llm_mode = os.getenv("LLM_MODE", "auto")
+    require_api_auth = TypeAdapter(bool).validate_python(os.getenv("REQUIRE_API_AUTH", "false"))
     return Settings.model_validate({
         "public_origin": public_origin,
         "frontend_url": frontend,
@@ -113,10 +117,11 @@ def load_settings() -> Settings:
         "client_secret": load_secret("YANDEX_CLIENT_SECRET"),
         "session_ttl": os.getenv("SESSION_TTL_SECONDS", "604800"),
         "database_path": os.getenv("DATABASE_PATH") or "nutri.sqlite3",
-        "require_api_auth": os.getenv("REQUIRE_API_AUTH", "false"),
+        "require_api_auth": require_api_auth,
         "api_username": os.getenv("API_USERNAME", "team"),
-        "api_password": load_secret("API_PASSWORD"),
+        "api_password": load_secret("API_PASSWORD") if require_api_auth else None,
         "api_requests_per_minute": os.getenv("API_REQUESTS_PER_MINUTE", "60"),
+        "live_chat_requests_per_day": os.getenv("LIVE_CHAT_REQUESTS_PER_DAY", "200"),
         "mcp_url": os.getenv("MCP_URL") or None,
         "mcp_timeout": os.getenv("MCP_TIMEOUT_SECONDS", "5"),
         "max_steps": os.getenv("AGENT_MAX_STEPS", "2"),

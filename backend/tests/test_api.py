@@ -269,7 +269,7 @@ def test_dialog_openapi_and_cors(agent, monkeypatch):
         assert set(paths[action]) == {"get"}
         assert set(paths[decision]) == {"put"}
         assert set(paths[messages]["post"]["responses"]) == {
-            "201", "404", "422", "500", "502", "503", "504"
+            "201", "404", "422", "429", "500", "502", "503", "504"
         }
         assert "409" in paths[decision]["put"]["responses"]
         delete_response = paths[memory + "/{memory_id}"]["delete"]["responses"]["204"]

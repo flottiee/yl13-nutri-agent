@@ -11,13 +11,10 @@ export function setStorageScope(value) {
   scope = value ? String(value) : "";
 }
 
-function scopedKey(key) {
-  return scope ? `${scope}.${key}` : key;
-}
-
 export function loadJSON(key, fallback) {
+  if (!scope) return fallback;
   try {
-    const raw = localStorage.getItem(PREFIX + scopedKey(key));
+    const raw = localStorage.getItem(`${PREFIX}${scope}.${key}`);
     return raw ? JSON.parse(raw) : fallback;
   } catch {
     return fallback;
@@ -25,5 +22,5 @@ export function loadJSON(key, fallback) {
 }
 
 export function saveJSON(key, value) {
-  localStorage.setItem(PREFIX + scopedKey(key), JSON.stringify(value));
+  if (scope) localStorage.setItem(`${PREFIX}${scope}.${key}`, JSON.stringify(value));
 }

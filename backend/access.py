@@ -1,5 +1,5 @@
 from base64 import b64encode
-from collections import OrderedDict, deque
+from collections import OrderedDict, defaultdict, deque
 from math import ceil
 from secrets import compare_digest
 from time import monotonic
@@ -20,17 +20,17 @@ class Access:
         self.app = app
         self.settings = settings
         self.basic_token = None
-        if settings.api_password:
+        if settings.require_api_auth:
             password = settings.api_password.get_secret_value()
             self.basic_token = b64encode(f"{settings.api_username}:{password}".encode())
-        self.windows = OrderedDict()
+        self.windows = defaultdict(OrderedDict)
 
-    def limited(self, group, key=None):
-        bucket = (group, key)
-        if bucket not in self.windows and len(self.windows) >= 4096:
-            self.windows.popitem(last=False)
-        window = self.windows.setdefault(bucket, deque())
-        self.windows.move_to_end(bucket)
+    def limited(self, group, key):
+        windows = self.windows[group]
+        if key not in windows and len(windows) >= 4096:
+            windows.popitem(last=False)
+        window = windows.setdefault(key, deque())
+        windows.move_to_end(key)
         now = monotonic()
         while window and window[0] <= now - 60:
             window.popleft()
@@ -75,17 +75,23 @@ class Access:
             )
         request.state.user_id = user_id
         request.state.csrf_token = session.csrf_token(sid)
+        csrf = request.headers.getlist("x-csrf-token")
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
             origins = request.headers.getlist("origin")
-            csrf = request.headers.getlist("x-csrf-token")
             if (
                 (origins and (len(origins) != 1 or origins[0] not in settings.cors_origins))
                 or len(csrf) != 1
                 or not compare_digest(csrf[0].encode(), request.state.csrf_token.encode())
             ):
                 return JSONResponse({"detail": "Запрос отклонён"}, 403)
+        elif path.startswith("/api/") and csrf and (
+            len(csrf) != 1
+            or not compare_digest(csrf[0].encode(), request.state.csrf_token.encode())
+        ):
+            # A different tab may have replaced the cookie since this tab loaded /auth/me.
+            return JSONResponse({"detail": "Сессия изменилась"}, 401)
         if path.startswith("/api/"):
-            return self.limited("api")
+            return self.limited("api", user_id)
         return self.limited("logout" if path == "/auth/logout" else "account", user_id)
 
     async def __call__(self, scope, receive, send):

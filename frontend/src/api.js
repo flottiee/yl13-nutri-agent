@@ -20,6 +20,11 @@ export async function request(
   path,
   { method = "GET", body, timeoutMs = DEFAULT_TIMEOUT_MS } = {},
 ) {
+  const sessionToken = csrfToken;
+  const protectedApi = path.startsWith("/api/") && path !== "/api/health";
+  if (protectedApi && !sessionToken) {
+    throw new ApiError(401, "Войдите через Яндекс ID");
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -30,7 +35,8 @@ export async function request(
       credentials: "same-origin",
       headers: {
         ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
-        ...(method !== "GET" && csrfToken ? { "X-CSRF-Token": csrfToken } : {}),
+        ...(sessionToken && (method !== "GET" || protectedApi)
+          ? { "X-CSRF-Token": sessionToken } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal,
@@ -47,15 +53,18 @@ export async function request(
     clearTimeout(timer);
   }
 
-  if (response.status === 204) return null;
-
   let data = null;
-  try {
-    data = await response.json();
-  } catch {
-    // Тело может быть пустым — оставляем data = null.
+  if (response.status !== 204) {
+    try {
+      data = await response.json();
+    } catch {
+      // Тело может быть пустым — оставляем data = null.
+    }
   }
 
+  if (protectedApi && sessionToken !== csrfToken) {
+    throw new ApiError(409, "Сессия изменилась");
+  }
   if (!response.ok) {
     const detail = data?.detail;
     const message = Array.isArray(detail)
@@ -65,7 +74,7 @@ export async function request(
         : `Ошибка ${response.status}`;
     const error = new ApiError(response.status, message);
     error.basicChallenge = response.headers.has("WWW-Authenticate");
-    if (response.status === 401 && !error.basicChallenge && path.startsWith("/api/")) {
+    if (response.status === 401 && !error.basicChallenge && protectedApi) {
       setCsrfToken(null);
       window.dispatchEvent(new Event("nutri-session-expired"));
     }

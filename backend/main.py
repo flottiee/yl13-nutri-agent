@@ -86,9 +86,15 @@ def create_app() -> FastAPI:
             if llm is not None:
                 llm.client.close()
 
-    app = FastAPI(title="AI-нутрициолог + тренер", lifespan=lifespan, redirect_slashes=False,
-                  docs_url=None if settings.secure else "/docs",
-                  redoc_url=None if settings.secure else "/redoc")
+    public_https = settings.secure and not settings.require_api_auth
+    app = FastAPI(
+        title="AI-нутрициолог + тренер",
+        lifespan=lifespan,
+        redirect_slashes=False,
+        openapi_url=None if public_https else "/openapi.json",
+        docs_url=None if settings.secure else "/docs",
+        redoc_url=None if settings.secure else "/redoc",
+    )
     app.state.settings = settings
     app.include_router(auth_router)
     app.add_middleware(Access, settings=settings)

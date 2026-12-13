@@ -8,11 +8,10 @@ services:
       - "${NUTRI_BIND_HOST:-127.0.0.1}:${NUTRI_PORT:-18083}:8000"
     environment:
       DATABASE_PATH: /var/lib/nutri/dialogs.sqlite3
-      REQUIRE_API_AUTH: "true"
-      API_USERNAME: "${API_USERNAME:-team}"
-      API_PASSWORD_FILE: /run/secrets/api_password
+      REQUIRE_API_AUTH: "${REQUIRE_API_AUTH:-false}"
       API_REQUESTS_PER_MINUTE: "${API_REQUESTS_PER_MINUTE:-60}"
-      PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-https://nutri.flottiee.bond}"
+      LIVE_CHAT_REQUESTS_PER_DAY: "${LIVE_CHAT_REQUESTS_PER_DAY:-200}"
+      PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-https://flottiee-server.tail5d1467.ts.net}"
       CORS_ORIGINS: "${CORS_ORIGINS:-}"
       FRONTEND_URL: "${FRONTEND_URL:-}"
       YANDEX_CLIENT_ID: "${YANDEX_CLIENT_ID:?Set YANDEX_CLIENT_ID}"
@@ -31,7 +30,6 @@ services:
       OPENAI_PROJECT: "${OPENAI_PROJECT:-}"
     secrets:
       - yandex_client_secret
-      - api_password
       - openai_api_key
     volumes:
       - user_data:/var/lib/nutri
@@ -65,8 +63,6 @@ volumes:
   rag_index:
 
 secrets:
-  api_password:
-    file: ./.secrets/api_password
   openai_api_key:
     file: ./.secrets/openai_api_key
   yandex_client_secret:

@@ -213,7 +213,8 @@ def test_replay_rotation_expiry_logout(client):
 
 def test_all_routes_deny_anonymous(client):
     client.cookies.set("nutri_session", "x" * 43)
-    for path, methods in client.get("/openapi.json").json()["paths"].items():
+    assert client.get("/openapi.json").status_code == 404
+    for path, methods in client.app.openapi()["paths"].items():
         if path in {"/api/health", "/auth/login", "/auth/callback"}:
             continue
         for method in methods:

@@ -1,6 +1,6 @@
 # HTTP-контракт для frontend
 
-Целевой production URL — `https://nutri.flottiee.bond`. В браузере
+Публичный URL — `https://flottiee-server.tail5d1467.ts.net`. В браузере
 production используйте относительные пути `/auth/…` и `/api/…`.
 Базовый URL при локальной разработке — `http://127.0.0.1:8000`.
 [Swagger UI](http://127.0.0.1:8000/docs) показывает операции и примеры схем.
@@ -12,10 +12,11 @@ production используйте относительные пути `/auth/…
 ## Вход и восстановление состояния
 
 В production используйте один origin. В локальной разработке на разных портах
-используйте одно имя хоста. Все пути ниже относительны к API. В Compose
-сначала нужен командный HTTP Basic, включая переходы на login и callback.
-Пусть браузер запросит его при навигации. Не встраивайте пароль в JS или URL.
-Схема OpenAPI доступна и в production, Swagger и ReDoc только локально.
+используйте одно имя хоста. Все пути ниже относительны к API. Для публичного
+режима достаточно входа через Яндекс ID. На закрытом стенде с Basic браузер
+запрашивает командный пароль при навигации, включая login и callback.
+Не встраивайте пароль в JS или URL. Swagger и ReDoc доступны локально.
+OpenAPI доступен локально и на закрытом HTTPS-стенде после Basic.
 
 | Метод и путь | Результат |
 | --- | --- |
@@ -41,7 +42,9 @@ function login() { location.assign(api + "/auth/login") }
 
 async function call(path, method = "GET", data) {
   const headers = {}
-  if (method !== "GET") headers["X-CSRF-Token"] = account.csrf_token
+  if (account && (method !== "GET" || path.startsWith("/api/"))) {
+    headers["X-CSRF-Token"] = account.csrf_token
+  }
   if (data !== undefined) headers["Content-Type"] = "application/json"
   const res = await fetch(api + path, {
     method, headers, credentials: "include", body: JSON.stringify(data)
@@ -75,6 +78,9 @@ async function logout() {
 Держите CSRF только в памяти вкладки. Для POST, PUT, PATCH и DELETE обязателен
 X-CSRF-Token из текущей сессии, в том числе у /api/chat. Cookie HttpOnly
 устанавливает браузер. Не храните идентификаторы сессий или токены в localStorage.
+При GET к личному API frontend также передаёт этот токен. Несовпадение с
+сессией cookie возвращает 401, чтобы вкладка обновила своё состояние
+после смены аккаунта в другом окне.
 В теле не передавайте user_id, session_id и conversation_id. Используйте
 dialog_id в пути. Чужие ресурсы возвращают 404. Переименования и удаления
 самих диалогов в API нет. Без диалогов создайте первый POST /api/dialogs.
@@ -176,5 +182,6 @@ CORS разрешает PUBLIC_ORIGIN, FRONTEND_URL и явный список C
 `/api/*` на локальный API, сохраните внешний Host и настройте PUBLIC_ORIGIN
 и OAuth callback на origin dev-proxy. Для работы с production API используйте
 сборку интерфейса на том же HTTPS origin.
-При 429 используйте Retry-After в секундах. Порядок запуска и ручная проверка
+При 429 используйте Retry-After в секундах. Для live-чата ответ также
+может означать исчерпание общего дневного лимита до 00:00 UTC. Порядок запуска и ручная проверка
 описаны в [инструкции деплоя](DEPLOY.md).

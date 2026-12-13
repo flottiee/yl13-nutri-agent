@@ -1,12 +1,15 @@
 import asyncio
 import logging
 from contextvars import ContextVar
+from datetime import UTC, datetime, time, timedelta
+from math import ceil
 from time import monotonic
 
 from fastapi import HTTPException, Request
 from openai import APIError, APITimeoutError
 
 from .schemas import ChatResponse, ErrorResponse
+from .storage import reserve_live_chat
 
 
 logger = logging.getLogger(__name__)
@@ -18,6 +21,7 @@ def check_chat_deadline() -> None:
         raise TimeoutError
 
 CHAT_ERRORS = {
+    429: {"model": ErrorResponse, "description": "Исчерпан лимит запросов"},
     500: {"model": ErrorResponse, "description": "Ошибка обработки сообщения"},
     502: {"model": ErrorResponse, "description": "Ошибка провайдера модели"},
     503: {"model": ErrorResponse, "description": "Агент занят"},
@@ -38,6 +42,16 @@ async def run_chat(request: Request, message: str, **context) -> ChatResponse:
     state = request.app.state
     if state.chat_task is not None and not state.chat_task.done():
         raise HTTPException(503, "Агент уже обрабатывает запрос")
+
+    if state.settings.use_llm:
+        now = datetime.now(UTC)
+        if not reserve_live_chat(state.db, now.date().isoformat(),
+                                 state.settings.live_chat_requests_per_day):
+            reset = datetime.combine(now.date() + timedelta(days=1), time.min, tzinfo=UTC)
+            raise HTTPException(
+                429, "Дневной лимит чата исчерпан",
+                headers={"Retry-After": str(ceil((reset - now).total_seconds()))},
+            )
 
     token = chat_deadline.set(monotonic() + state.chat_timeout)
     try:

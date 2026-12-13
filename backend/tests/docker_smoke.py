@@ -14,11 +14,9 @@ def main():
     root = Path(__file__).resolve().parents[2]
     with tempfile.TemporaryDirectory() as work:
         work = Path(work)
-        password = secrets.token_hex(24)
-        (work / "api_password").write_text(password)
         (work / "openai_api_key").touch()
         (work / "yandex_client_secret").write_text(secrets.token_hex(24))
-        for name in ("api_password", "openai_api_key", "yandex_client_secret"):
+        for name in ("openai_api_key", "yandex_client_secret"):
             (work / name).chmod(0o444)
         config = work / "compose.yaml"
         config.write_text((root / "compose.yaml").read_text()
@@ -26,28 +24,31 @@ def main():
                           .replace("file: ./.secrets/", "file: ./"))
         cmd = ["docker", "compose", "-p", "nutri-check-" + uuid4().hex[:12], "-f", str(config)]
         env = dict(os.environ, NUTRI_PORT="0", NUTRI_BIND_HOST="127.0.0.1", API_USERNAME="test",
+                   REQUIRE_API_AUTH="false",
                    PUBLIC_ORIGIN="https://nutri.invalid", FRONTEND_URL="", CORS_ORIGINS="",
                    YANDEX_CLIENT_ID="fixture", YANDEX_REDIRECT_URI="", SESSION_TTL_SECONDS="600",
                    MCP_URL="", LLM_MODE="offline", OPENAI_BASE_URL="",
                    AGENT_MAX_STEPS="2", API_REQUESTS_PER_MINUTE="60")
-        def compose(*args):
-            return subprocess.check_output(cmd + list(args), text=True, env=env)
+        def compose(*args, basic=False):
+            files = ["-f", str(work / "compose.basic.yaml")] if basic else []
+            return subprocess.check_output(cmd + files + list(args), text=True, env=env)
 
         def base():
             return "http://" + compose("port", "api", "8000").strip()
 
         try:
             compose("up", "-d", "--build", "--wait", "--wait-timeout", "120")
-            with httpx.Client(auth=("test", password), timeout=30) as client:
+            with httpx.Client(timeout=30) as client:
                 api = base()
                 client.headers["Host"] = "nutri.invalid"
                 assert client.get(api + "/api/health").is_success
-                assert client.get(api + "/api/dialogs").status_code == 401
+                denied = client.get(api + "/api/dialogs")
+                assert denied.status_code == 401 and "WWW-Authenticate" not in denied.headers
+                assert client.post(api + "/api/chat", json={"message": "Составь рацион"}).status_code == 401
                 page = client.get(api + "/")
                 page.raise_for_status()
                 asset = re.search(r'src="(/assets/[^"]+\.js)"', page.text)[1]
                 assert "javascript" in client.get(api + asset).headers["content-type"]
-                assert httpx.get(api + "/", headers={"Host": "nutri.invalid"}).status_code == 401
                 assert client.get(api + "/auth/login").status_code == 303
                 # Seed only the disposable DB. Exercise real middleware over loopback HTTP
                 # with an explicit Cookie header since production cookies require TLS.
@@ -71,15 +72,36 @@ def main():
                 action, = client.get(api + path + "/actions").json()
                 assert client.put(api + path + f"/actions/{action['id']}/decision",
                                   json={"decision":"confirm"}).json()["status"] == "confirmed"
-                compose("up", "-d", "--force-recreate", "--wait", "--wait-timeout", "120")
-                api = base()
-                assert client.get(api + "/auth/me").json() == account
-                assert len(client.get(api + path + "/messages").json()) == 4
-                item, = client.get(api + path + "/memory").json()
-                assert item["content"] == "тренируюсь утром"
+                for operation in (("restart", "api"),
+                                  ("up", "-d", "--force-recreate", "--wait", "--wait-timeout", "120")):
+                    compose(*operation)
+                    compose("up", "-d", "--no-recreate", "--wait", "--wait-timeout", "120")
+                    api = base()
+                    assert client.get(api + "/auth/me").json() == account
+                    assert client.get(api + path).status_code == 200
+                    assert len(client.get(api + path + "/messages").json()) == 4
+                    item, = client.get(api + path + "/memory").json()
+                    assert item["content"] == "тренируюсь утром"
+                    action, = client.get(api + path + "/actions").json()
+                    assert action["status"] == "confirmed"
                 assert client.post(api + "/auth/logout").status_code == 204
                 assert client.get(api + "/auth/me").status_code == 401
-                print("Compose: frontend assets, health, offline RAG, PDF, history and confirmed memory after recreation OK")
+                print("Public Compose: assets, offline chat, PDF, logout and SQLite after restart/recreation OK")
+                password = secrets.token_hex(24)
+                secret = work / "api_password"
+                secret.write_text(password)
+                secret.chmod(0o444)
+                (work / "compose.basic.yaml").write_text(
+                    (root / "compose.basic.yaml").read_text().replace("file: ./.secrets/", "file: ./")
+                )
+                compose("up", "-d", "--wait", "--wait-timeout", "120", basic=True)
+                api = base()
+                client.headers.pop("Cookie")
+                denied = client.get(api + "/")
+                assert denied.status_code == 401 and denied.headers["WWW-Authenticate"].startswith("Basic ")
+                assert client.get(api + "/", auth=("test", password)).status_code == 200
+                assert client.get(api + "/auth/me", auth=("test", password)).status_code == 401
+                print("Basic Compose: gate enabled and personal session still required")
         finally:
             compose("down", "--volumes", "--rmi", "local")
 

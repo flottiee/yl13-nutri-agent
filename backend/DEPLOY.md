@@ -9,7 +9,7 @@ PostgreSQL, Redis и отдельный контейнер поиска для �
 
 1. Создайте [приложение для авторизации](https://oauth.yandex.ru/client/new/id/).
    Укажите данные сервиса и контактную почту. Выберите веб-сервисы.
-2. Укажите точный Redirect URI `https://nutri.flottiee.bond/auth/callback`.
+2. Укажите точный Redirect URI `https://flottiee-server.tail5d1467.ts.net/auth/callback`.
    Для разработки используйте отдельное приложение и
    `http://127.0.0.1:8000/auth/callback`, если консоль разрешает loopback.
    Если требуется HTTPS, используйте отдельный HTTPS-домен разработки и прокси.
@@ -61,18 +61,17 @@ install -d -m 0700 .secrets
 # При обновлении удалите HTTP origins разработки из production .env.
 (
   umask 077
-  test -e .secrets/api_password || openssl rand -hex 32 > .secrets/api_password
   test -e .secrets/openai_api_key || touch .secrets/openai_api_key
 )
-chmod 0444 .secrets/api_password .secrets/openai_api_key .secrets/yandex_client_secret
+chmod 0444 .secrets/openai_api_key .secrets/yandex_client_secret
 docker compose config -q
 docker compose up -d --build --wait --wait-timeout 120
 docker compose ps
 ```
 
-Имя пользователя по умолчанию — `team`. Пароль лежит в
-`.secrets/api_password`. Docker Compose монтирует три файла как secrets
-в `/run/secrets`. Режим `0700` закрывает каталог на хосте, а право чтения
+В публичном Compose `REQUIRE_API_AUTH=false`. Docker Compose монтирует
+секрет Яндекс ID и файл ключа LLM в `/run/secrets`.
+Режим `0700` закрывает каталог на хосте, а право чтения
 файлов нужно непривилегированному пользователю UID 10001 внутри контейнера.
 В production Compose по умолчанию использует `LLM_MODE=live`. Запуск с
 пустым файлом ключа завершится ошибкой. Укажите согласованный `OPENAI_MODEL`
@@ -82,6 +81,24 @@ docker compose ps
 `LLM_MODE=offline` и оставьте пустой файл ключа. Для прямого запуска Python
 без `LLM_MODE` сохраняется выбор по наличию ключа. `.env` содержит параметры
 конфигурации, ключ хранится в `.secrets/openai_api_key`.
+
+Для отдельного тестового проекта с Basic создайте пароль и подключите
+`compose.basic.yaml` после базового файла. Используйте те же два файла во
+всех Compose-командах этого стенда. Пользователь по умолчанию — `team`.
+
+```sh
+(
+  umask 077
+  test -e .secrets/api_password || openssl rand -hex 32 > .secrets/api_password
+)
+chmod 0444 .secrets/api_password
+NUTRI_PORT=18084 docker compose -p nutri-agent-gated -f compose.yaml -f compose.basic.yaml \
+  up -d --build --wait --wait-timeout 120
+```
+
+Для прямого запуска Python включите `REQUIRE_API_AUTH=true` и задайте
+`API_PASSWORD_FILE` или `API_PASSWORD` длиной от 24 символов. При
+`REQUIRE_API_AUTH=false` приложение не читает пароль.
 
 Для Yandex AI Studio положите в тот же файл секретную часть API-ключа
 сервисного аккаунта. Для теста с YandexGPT Pro 5.1 укажите в `.env`:
@@ -106,21 +123,17 @@ OPENAI_MODEL=gpt://<ID каталога>/yandexgpt-5.1
 на вызов и без повторов SDK. Запрос имеет общий дедлайн 20 с по умолчанию.
 Ошибки провайдера и таймаут возвращают 502 и 504 соответственно.
 
-Проверка с хоста. Вторая команда запросит пароль интерактивно.
+Проверка с хоста для публичного режима.
 
 ```sh
 curl -fsS http://127.0.0.1:18083/api/health
-curl -fsS --user team -H "Host: nutri.flottiee.bond" http://127.0.0.1:18083/openapi.json >/dev/null
+curl -fsS -H 'Host: flottiee-server.tail5d1467.ts.net' http://127.0.0.1:18083/ >/dev/null
 ```
 
 Порт хоста по умолчанию — `127.0.0.1:18083`. Он выбран отдельно от порта
 `18082` существующего тестового запуска. Для локального доступа с другого
-компьютера можно пробросить этот порт через SSH. При подключении домена
-`https://nutri.flottiee.bond` укажите этот loopback-адрес как upstream для
-HTTPS-прокси или коннектора, запущенного на хосте. Если прокси работает
-в контейнере, подключите его к сети Compose и используйте `http://api:8000`
-в качестве upstream. Сохраните заголовок `Authorization`. Будущий frontend
-может использовать относительные пути `/api/…` на том же домене.
+компьютера можно пробросить этот порт через SSH. Действующий HTTPS-маршрут
+обслуживает фронтенд и API на одном origin.
 
 ## Доступ и лимиты
 
@@ -131,15 +144,24 @@ HTTPS-прокси или коннектора, запущенного на хо
   Отключите кэширование и запись query, заголовков, тел и ответов в логи,
   включая CDN, трассировку и ошибки прокси. Особенно важен /auth/callback.
   Не доверяйте входящим от клиента Forwarded и X-Forwarded-*.
-- В Compose только GET /api/health и CORS preflight открыты без Basic.
-  Командный пароль защищает стенд, личность подтверждает только Яндекс.
-  Для публичного запуска без общей команды потребуется отдельное решение
-  о снятии этого барьера. Не публикуйте порт контейнера напрямую.
-- API_REQUESTS_PER_MINUTE от 1 до 10000, по умолчанию 60. Скользящая минута
-  общая для авторизованного API. Вход, callback, анонимные запросы и ошибки
-  Basic имеют отдельные лимиты по IP, me и logout по аккаунту. При 429
-  учитывайте Retry-After. Счётчики в памяти процесса, запускайте один worker.
-  За прокси без настройки доверенного IP клиенты могут разделять лимит.
+- В публичном режиме открыты оболочка и assets интерфейса, health,
+  GET /auth/login, GET /auth/callback и CORS preflight с разрешённых
+  origin. Swagger, ReDoc и OpenAPI по HTTPS в публичном режиме выключены.
+  Чат, диалоги, память, действия, PDF, /auth/me и /auth/logout требуют
+  сессию Яндекс ID. В закрытом режиме Basic действует дополнительно,
+  включая frontend и OAuth. Health и CORS preflight остаются доступными.
+- API_REQUESTS_PER_MINUTE от 1 до 10000, по умолчанию 60 на аккаунт для
+  /api/*, кроме health. Вход, callback, анонимные запросы и ошибки Basic
+  имеют отдельные лимиты по IP, /auth/me и /auth/logout по аккаунту.
+  Счётчики в памяти процесса. За прокси клиенты могут разделять IP-лимит.
+- LIVE_CHAT_REQUESTS_PER_DAY от 1 до 100000, по умолчанию 200 на весь
+  сервис в режимах с LLM. Оба маршрута чата расходуют общий лимит после
+  проверки доступа и проверки, что агент свободен. В лимит входят
+  принятые запросы, даже если они завершились ошибкой или обошлись без
+  провайдера. Счётчик хранится в SQLite, новый период начинается в 00:00
+  UTC. При 429 учитывайте Retry-After. Один чат может сделать до двух
+  вызовов провайдера без повторов SDK, поэтому лимит запросов задаёт
+  верхнюю границу вызовов приложения, а стоимость зависит от токенов.
 - CORS_ORIGINS дополняет PUBLIC_ORIGIN и FRONTEND_URL точными доверенными
   адресами через запятую. В production только HTTPS. Предпочтителен один
   origin, для разных сайтов SameSite=Lax не подходит. Все разрешённые
@@ -154,20 +176,14 @@ HTTPS-прокси или коннектора, запущенного на хо
 
 | Volume | Путь в контейнере | Содержимое |
 | --- | --- | --- |
-| `user_data` | `/var/lib/nutri` | Диалоги, пары реплик с источниками, аккаунты, сессии, профиль, предложения и результаты действий |
+| `user_data` | `/var/lib/nutri` | Диалоги, пары реплик с источниками, аккаунты, сессии, профиль, действия и дневной счётчик live-чата |
 | `rag_index` | `/app/rag/data/cache` | Кэш эмбеддингов. Исходный корпус лежит в образе, кэш перестраивается при изменении чанков |
 
 Данные сохраняются при пересоздании контейнера с тем же Compose-проектом.
 Для штатных обновлений сохраняйте volumes. Диалоги из ранее запущенного
 варианта с хранением в оперативной памяти автоматически не переносятся.
 
-```sh
-git pull --ff-only
-docker compose up -d --build --wait --wait-timeout 120
-docker compose ps
-docker compose logs --tail=80 api
-curl -fsS http://127.0.0.1:18083/api/health
-```
+Для действующего сервера используйте [команды обновления](#обновление-действующего-сервера).
 
 `restart: unless-stopped` перезапускает контейнер после выхода процесса и
 при старте Docker, если контейнер не был остановлен вручную. Healthcheck
@@ -238,115 +254,170 @@ PY
 `.venv/bin/python backend/tests/docker_smoke.py`. Нужны запущенный Docker
 и Compose. Скрипт собирает образ, использует одноразовый проект и временные
 секреты, затем проверяет `health`, PDF, офлайн-ответ и сохранность сессии,
-истории и памяти после пересоздания контейнера. Тестовая сессия создаётся
+истории и памяти после перезапуска и пересоздания контейнера. Затем
+скрипт включает Basic и проверяет оба уровня входа. Тестовая сессия создаётся
 в одноразовой БД. Для проверки реального OAuth используйте сценарий ниже.
 
-## Домашний сервер и HTTPS
+## Обновление действующего сервера
 
-Для интеграционной версии корневой маршрут и assets должны доходить до того
-же upstream, что и API и OAuth. Используйте существующий Compose-проект
-`nutri-agent-stage2` при обновлении его томов. Выполните онлайн-копию SQLite
-из предыдущего раздела. Задайте настройки в `.env`:
+Действующий публичный адрес — `https://flottiee-server.tail5d1467.ts.net`.
+Инструкция использует существующий Compose-проект `nutri-agent-stage2`,
+каталог `/srv/storage/services/nutri-agent-stage2` и upstream
+`127.0.0.1:18083`. Команды проверяют тома и адрес публикации перед
+переключением. Развёртывание использует уже зарегистрированный callback
+и существующий HTTPS-маршрут.
 
-```dotenv
-NUTRI_BIND_HOST=127.0.0.1
-NUTRI_PORT=18083
-PUBLIC_ORIGIN=https://nutri.flottiee.bond
-FRONTEND_URL=https://nutri.flottiee.bond
-YANDEX_REDIRECT_URI=https://nutri.flottiee.bond/auth/callback
-LLM_MODE=live
+### Передача релиза
+
+Из локального репозитория поместите проверенные изменения в релизный коммит.
+Следующие команды берут именно этот коммит из `HEAD`. Если изменения ещё в
+рабочем дереве, архив их не включит.
+
+```bash
+(
+  set -euo pipefail
+  test -z "$(git status --porcelain --untracked-files=normal)"
+  REV=$(git rev-parse --verify HEAD)
+  HOST=flottiee@100.68.53.53
+  ROOT=/srv/storage/services/nutri-agent-stage2
+  git archive --format=tar HEAD | ssh "$HOST" \
+    "set -eu; umask 022; mkdir '$ROOT/releases/$REV'; tar -xf - -C '$ROOT/releases/$REV'"
+  printf 'REV=%s\n' "$REV"
+)
 ```
 
-Из каталога интеграционной версии с настроенными секретами:
+### Резервная копия, сборка и переключение
 
-```sh
-docker compose -p nutri-agent-stage2 config -q
-docker compose -p nutri-agent-stage2 up -d --build --wait --wait-timeout 120
-docker compose -p nutri-agent-stage2 ps
+На сервере откройте Bash, задайте `REV` из вывода выше и выполните блок
+в этой же сессии. Корневые `.env` и `.secrets` используются на месте.
+Отдельный release-файл фиксирует публичный режим и текущий origin.
+
+```bash
+set -euo pipefail
+ROOT=/srv/storage/services/nutri-agent-stage2
+PROJECT=nutri-agent-stage2
+ORIGIN=https://flottiee-server.tail5d1467.ts.net
+REV=ВСТАВЬТЕ_ХЕШ_ИЗ_ПРЕДЫДУЩЕГО_ШАГА
+[[ "$REV" =~ ^[0-9a-f]{40}$ ]]
+ACTIVE=$(docker ps --filter "label=com.docker.compose.project=$PROJECT" \
+  --filter "label=com.docker.compose.service=api" --format '{{.ID}}')
+[[ "$ACTIVE" =~ ^[0-9a-f]{12}$ ]]
+test "$(docker port "$ACTIVE" 8000/tcp)" = '127.0.0.1:18083'
+test "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/var/lib/nutri"}}{{.Name}}{{end}}{{end}}' "$ACTIVE")" = "$PROJECT"_user_data
+test "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/rag/data/cache"}}{{.Name}}{{end}}{{end}}' "$ACTIVE")" = "$PROJECT"_rag_index
+test -f "$ROOT/.env"
+test -d "$ROOT/.secrets"
+
+# Сохраните путь к Compose-файлам прежнего релиза для отката.
+PREVIOUS_DIR=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.working_dir"}}' "$ACTIVE")
+IFS=, read -r -a PREVIOUS_FILES <<< "$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$ACTIVE")"
+rollback=(docker compose --project-directory "$PREVIOUS_DIR" --env-file "$ROOT/.env" -p "$PROJECT")
+for file in "${PREVIOUS_FILES[@]}"; do
+  test -f "$file"
+  rollback+=(-f "$file")
+done
+printf 'Rollback: '
+printf '%q ' "${rollback[@]}" up -d --no-build --wait --wait-timeout 120 api
+printf '\n'
+
+cd "$ROOT/releases/$REV"
+ln -s ../../.secrets .secrets
+cat > compose.release.yaml <<EOF
+services:
+  api:
+    image: $PROJECT:$REV
+    environment:
+      REQUIRE_API_AUTH: "false"
+      PUBLIC_ORIGIN: "$ORIGIN"
+      FRONTEND_URL: "$ORIGIN"
+      YANDEX_REDIRECT_URI: "$ORIGIN/auth/callback"
+      CORS_ORIGINS: ""
+EOF
+export NUTRI_BIND_HOST=127.0.0.1 NUTRI_PORT=18083
+compose() {
+  docker compose --env-file "$ROOT/.env" -p "$PROJECT" \
+    -f compose.yaml -f compose.release.yaml "$@"
+}
+compose config -q
+compose build api
+
+(
+  umask 077
+  mkdir -p "$ROOT/backups"
+  PARTIAL=$(mktemp --suffix=.partial "$ROOT/backups/pre-public-$REV.XXXXXXXX")
+  docker exec -i "$ACTIVE" python - > "$PARTIAL" <<'PY'
+import os
+import shutil
+import sqlite3
+import sys
+from contextlib import closing
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+source = Path(os.environ["DATABASE_PATH"]).as_uri() + "?mode=ro"
+with TemporaryDirectory() as work:
+    target = Path(work) / "backup.sqlite3"
+    with closing(sqlite3.connect(source, uri=True)) as live:
+        with closing(sqlite3.connect(target)) as backup:
+            live.backup(backup)
+            if backup.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
+                raise SystemExit("SQLite backup integrity check failed")
+    with target.open("rb") as copy:
+        shutil.copyfileobj(copy, sys.stdout.buffer)
+PY
+  test -s "$PARTIAL"
+  BACKUP=${PARTIAL%.partial}.sqlite3
+  mv "$PARTIAL" "$BACKUP"
+  printf 'SQLite backup: %s\n' "$BACKUP"
+)
+
+compose up -d --no-build --wait --wait-timeout 120 api
+compose ps
 curl -fsS http://127.0.0.1:18083/api/health
-curl -fsS -u team -H 'Host: nutri.flottiee.bond' http://127.0.0.1:18083/ >/dev/null
 ```
 
-HTTPS-прокси направляет весь домен на `http://127.0.0.1:18083`, сохраняя
-`Host: nutri.flottiee.bond`. Зарегистрируйте точный callback в Яндекс ID.
-Каталог подключается только при наличии адреса командного MCP-сервера
-в `MCP_URL`. Ошибка каталога отображается в чате. Адрес внутри Compose
-должен быть достижим из API-контейнера.
+### Проверка через HTTPS и откат
 
-
-Для текущего развёртывания используйте каталог
-`/srv/storage/services/nutri-agent-stage2` и явное имя проекта
-`nutri-agent-stage2` во всех командах Compose. Предыдущий контейнер на
-Tailscale-порту 18082 использует отдельное развёртывание.
-
-В зоне Cloudflare добавьте опубликованный hostname `nutri.flottiee.bond`
-в согласованном туннеле с origin `http://127.0.0.1:18083`, если коннектор
-работает на самом Ubuntu-хосте. При ручном управлении DNS запись —
-`CNAME nutri → <UUID-туннеля>.cfargotunnel.com`, Proxy status — Proxied,
-TTL — Auto. Для маршрута через панель Cloudflare запись создаётся автоматически.
-UUID можно указать после выбора туннеля. При коннекторе на другом хосте
-сначала согласуйте существующий защищённый маршрут к loopback. Не публикуйте
-18083 в Интернет. [Маршрутизация Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/concepts/routing/)
-
-Если на Ubuntu нет подходящего коннектора, создайте отдельный управляемый
-туннель Nutri в панели Cloudflare. Добавьте публичный hostname
-`nutri.flottiee.bond` с адресом origin `http://api:8000`. Сохраните токен
-через защищённый редактор в `.secrets/cloudflare_tunnel_token` на Ubuntu.
-Каталог `.secrets` должен иметь права 0700. Коннектор подключается к
-выделенной сети Compose и обращается к сервису по имени `api`.
-
-```sh
-cd /srv/storage/services/nutri-agent-stage2
-chmod 0444 .secrets/cloudflare_tunnel_token
-docker run -d --name nutri-cloudflared --restart unless-stopped \
-  --network nutri-agent-stage2_default \
-  --mount "type=bind,src=$PWD/.secrets/cloudflare_tunnel_token,dst=/run/secrets/tunnel_token,readonly" \
-  cloudflare/cloudflared:latest tunnel --no-autoupdate run --token-file /run/secrets/tunnel_token
+```bash
+set -euo pipefail
+ORIGIN=https://flottiee-server.tail5d1467.ts.net
+test "$(curl -sS -o /dev/null -w '%{http_code}' "$ORIGIN/")" = 200
+test "$(curl -sS -o /dev/null -w '%{http_code}' "$ORIGIN/api/health")" = 200
+test "$(curl -sS -o /dev/null -w '%{http_code}' "$ORIGIN/auth/login")" = 303
+test "$(curl -sS -o /dev/null -w '%{http_code}' "$ORIGIN/auth/me")" = 401
+test "$(curl -sS -o /dev/null -w '%{http_code}' "$ORIGIN/api/dialogs")" = 401
+test "$(curl -sS -o /dev/null -w '%{http_code}' \
+  -H 'Content-Type: application/json' --data '{"message":"Составь рацион на день"}' \
+  "$ORIGIN/api/chat")" = 401
+if curl -sS -D - -o /dev/null "$ORIGIN/auth/me" | grep -qi '^www-authenticate:'; then
+  echo 'Обнаружен неожиданный HTTP Basic challenge' >&2
+  exit 1
+fi
 ```
 
-[Параметр token-file](https://developers.cloudflare.com/tunnel/reference/run-parameters/)
-
-На выделенном маршруте сохраните Host `nutri.flottiee.bond` и настройки из
-раздела «Доступ и лимиты». Прокси должен устанавливать собственный
-`X-Forwarded-Proto: https` и отбрасывать клиентские forwarded-заголовки.
-Для дополнительного Nginx перед origin подходит `proxy_read_timeout 60s`
-при текущем дедлайне 20 с. Само приложение определяет origin и защищённость
-cookie по `PUBLIC_ORIGIN`. Убедитесь, что CDN не кэширует API и что
-логи прокси и CDN не сохраняют query callback. Сначала подтвердите статус
-TLS, Basic и OAuth на одном hostname.
-
-```sh
-cd /srv/storage/services/nutri-agent-stage2
-docker compose -p nutri-agent-stage2 config -q
-docker compose -p nutri-agent-stage2 up -d --build --wait --wait-timeout 120
-docker compose -p nutri-agent-stage2 ps
-docker compose -p nutri-agent-stage2 logs --tail=80 api
-docker stats --no-stream nutri-agent-stage2-api-1
-curl -fsS http://127.0.0.1:18083/api/health
-curl -fsS https://nutri.flottiee.bond/api/health
-```
-
-Для обновления перенесите актуальные файлы сборки в тот же каталог, сохранив
-`.env`, `.secrets` и оба тома. Перед обновлением с изменением SQLite сделайте
-проверенную резервную копию. Затем повторите команды выше. До публикации кода
-на Git используйте передачу файлов по SSH. При переносе архива сохраните
-доступ на чтение к исходникам и RAG у UID 10001 внутри образа, например
-режимы 0644 для файлов исходников и 0755 для их каталогов.
+Выполните ручной сценарий с двумя тестовыми аккаунтами ниже и сверку
+старого диалога в прежнем аккаунте. Проверьте фильтрацию query callback
+в журналах существующего HTTPS-маршрута и отсутствие кэширования API.
+При откате выполните команду `Rollback` из вывода перед сборкой. Если
+массив `rollback` ещё в текущем Bash, выполните
+`"${rollback[@]}" up -d --no-build --wait --wait-timeout 120 api`.
+Предыдущая версия продолжит использовать текущий том. Новый релиз
+добавляет только отдельную таблицу дневного счётчика. Резервную копию
+храните с правами 0600. Обычный откат образа не требует возврата базы к
+прошлому состоянию.
 
 ## Проверка LLM после публикации
 
-После реального входа отправьте три запроса в режиме live с вымышленными
-данными. Подходящие формулировки — «Составь план тренировок дома»,
-«Составь рацион на день» и «План тренировок и рацион на неделю». Для
-комбинированного запроса ожидаются ответы обоих специалистов и два
-успешных вызова в логах. Проверьте непустые источники и откройте PDF.
+После реального входа отправьте один совместный запрос в режиме live,
+например «Составь план тренировок дома и рацион на день для здорового
+взрослого». Ожидаются ответы обоих специалистов и два успешных вызова в логах. Проверьте непустые источники и откройте PDF.
 При отключённом MCP запрос «Найди продукт овёс» должен сообщить, что
 каталог недоступен. Контракт работы из браузера см. в [API.md](API.md).
 
 ## Ручная проверка с настоящим Яндекс ID
 
 1. Проверьте зарегистрированный адрес, TLS и фильтрацию логов. Откройте
-   /auth/me в чистом профиле. После Basic ожидается 401 без личной сессии.
+   /auth/me в чистом профиле. Ожидается 401 без заголовка WWW-Authenticate.
 2. Перейдите на /auth/login. Откажитесь, проверьте отсутствие новой сессии.
    Повторите вход с аккаунтом A и согласием. Проверьте редирект, атрибуты
    cookie, отсутствие токенов в URL frontend и ответ /auth/me.

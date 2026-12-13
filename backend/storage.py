@@ -24,6 +24,9 @@ def migrate(connection: sqlite3.Connection):
             CREATE TABLE IF NOT EXISTS used_codes (
                 fingerprint BLOB PRIMARY KEY, expires_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS live_chat_usage (
+                day TEXT PRIMARY KEY, requests INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS profile (
                 id TEXT PRIMARY KEY, owner TEXT NOT NULL, payload TEXT NOT NULL
             );
@@ -57,6 +60,15 @@ def migrate(connection: sqlite3.Connection):
             WHERE dialog_id IN (SELECT id FROM dialogs WHERE user_id IS NOT NULL)
               AND json_extract(payload,'$.status')='processing'
         """)
+
+
+def reserve_live_chat(connection: sqlite3.Connection, day: str, limit: int) -> bool:
+    with connection:
+        return connection.execute(
+            """INSERT INTO live_chat_usage (day, requests) VALUES (?, 1)
+               ON CONFLICT(day) DO UPDATE SET requests=requests+1 WHERE requests<?""",
+            (day, limit),
+        ).rowcount == 1
 
 
 class DialogStore:

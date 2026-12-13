@@ -1,0 +1,13 @@
+# Include explicitly after compose.yaml to gate the test stand.
+services:
+  api:
+    environment:
+      REQUIRE_API_AUTH: "true"
+      API_USERNAME: "${API_USERNAME:-team}"
+      API_PASSWORD_FILE: /run/secrets/api_password
+    secrets:
+      - api_password
+
+secrets:
+  api_password:
+    file: ./.secrets/api_password

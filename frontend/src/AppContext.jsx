@@ -31,15 +31,12 @@ export function AppProvider({ children }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => localStorage.getItem(SIDEBAR_KEY) === "true",
   );
-  const [profile, setProfileState] = useState(() => getProfile());
+  const [profileRevision, setProfileRevision] = useState(0);
   const [backend, setBackend] = useState({ checking: true, error: null });
   const { user } = useAuth();
 
-  // Профиль привязан к аккаунту: при смене пользователя перечитываем данные
-  // из его области localStorage (см. lib/storage.js и auth/AuthContext.jsx).
-  useEffect(() => {
-    setProfileState(getProfile());
-  }, [user?.id]);
+  // Перечитать профиль в том же рендере, в котором изменился аккаунт.
+  const profile = useMemo(() => getProfile(), [user?.id, profileRevision]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -62,7 +59,7 @@ export function AppProvider({ children }) {
   }, []);
 
   const refreshProfile = useCallback(() => {
-    setProfileState(getProfile());
+    setProfileRevision((current) => current + 1);
   }, []);
 
   const saveProfileAndRefresh = useCallback(
