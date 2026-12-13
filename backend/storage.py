@@ -1,16 +1,32 @@
 import sqlite3
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from .schemas import ActionProposal, Dialog, HistoryMessage, MemoryItem, MessageExchange
 
 
-class DialogStore:
-    def __init__(self, connection: sqlite3.Connection):
-        self.connection = connection
+def migrate(connection: sqlite3.Connection):
+    with connection:
         connection.executescript("""
             PRAGMA foreign_keys = ON;
-
+            BEGIN IMMEDIATE;
+            CREATE TABLE IF NOT EXISTS users (
+                id TEXT PRIMARY KEY, yandex_id TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS sessions (
+                token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id),
+                expires_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS session_expiry ON sessions(expires_at);
+            CREATE TABLE IF NOT EXISTS oauth_states (
+                state_hash TEXT PRIMARY KEY, verifier_hash TEXT NOT NULL, expires_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS used_codes (
+                fingerprint BLOB PRIMARY KEY, expires_at INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS profile (
+                id TEXT PRIMARY KEY, owner TEXT NOT NULL, payload TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS dialogs (
                 id TEXT PRIMARY KEY, payload TEXT NOT NULL
             );
@@ -30,26 +46,34 @@ class DialogStore:
             );
             CREATE INDEX IF NOT EXISTS actions_dialog ON actions(dialog_id);
         """)
-        if "owner" not in {r[1] for r in connection.execute("PRAGMA table_info(dialogs)")}:
-            connection.execute("ALTER TABLE dialogs ADD COLUMN owner TEXT")
-        connection.executescript("""
-            CREATE INDEX IF NOT EXISTS dialogs_owner ON dialogs(owner);
-            CREATE TABLE IF NOT EXISTS profile (
-                id TEXT PRIMARY KEY, owner TEXT NOT NULL, payload TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS profile_owner ON profile(owner);
+        # Legacy owner hashes cannot establish ownership of an account.
+        for table in ("dialogs", "profile"):
+            columns = {r[1] for r in connection.execute(f"PRAGMA table_info({table})")}
+            if "user_id" not in columns:
+                connection.execute(f"ALTER TABLE {table} ADD COLUMN user_id TEXT REFERENCES users(id)")
+            connection.execute(f"CREATE INDEX IF NOT EXISTS {table}_user ON {table}(user_id)")
+        connection.execute("""
             UPDATE actions SET payload=json_set(payload,'$.status','unknown')
-            WHERE json_extract(payload,'$.status')='processing';
+            WHERE dialog_id IN (SELECT id FROM dialogs WHERE user_id IS NOT NULL)
+              AND json_extract(payload,'$.status')='processing'
         """)
 
+
+class DialogStore:
+    """A fresh view per request. Never change identity on the shared connection."""
+
+    def __init__(self, connection: sqlite3.Connection, user_id: str):
+        self.connection = connection
+        self.user_id = user_id
+
     def create_dialog(
-        self, owner: str, dialog: Dialog, memory: list[MemoryItem], actions: list[ActionProposal]
+        self, dialog: Dialog, memory: list[MemoryItem], actions: list[ActionProposal]
     ) -> None:
         dialog_id = str(dialog.id)
         with self.connection:
             self.connection.execute(
-                "INSERT INTO dialogs (id, payload, owner) VALUES (?, ?, ?)",
-                (dialog_id, dialog.model_dump_json(), owner),
+                "INSERT INTO dialogs (id, payload, user_id) VALUES (?, ?, ?)",
+                (dialog_id, dialog.model_dump_json(), self.user_id),
             )
             self.connection.executemany(
                 "INSERT INTO memory (id, dialog_id, payload) VALUES (?, ?, ?)",
@@ -60,33 +84,33 @@ class DialogStore:
                 [(str(item.id), dialog_id, item.model_dump_json()) for item in actions],
             )
 
-    def get_dialog(self, dialog_id: UUID, owner: str) -> Dialog | None:
+    def get_dialog(self, dialog_id: UUID) -> Dialog | None:
         row = self.connection.execute(
-            "SELECT payload FROM dialogs WHERE id = ? AND owner = ?", (str(dialog_id), owner)
+            "SELECT payload FROM dialogs WHERE id = ? AND user_id = ?", (str(dialog_id), self.user_id)
         ).fetchone()
         return Dialog.model_validate_json(row[0]) if row else None
 
-    def list_dialogs(self, owner: str) -> list[Dialog]:
-        rows = self.connection.execute("SELECT payload FROM dialogs WHERE owner=? ORDER BY rowid DESC", (owner,))
+    def list_dialogs(self) -> list[Dialog]:
+        rows = self.connection.execute("SELECT payload FROM dialogs WHERE user_id=? ORDER BY rowid DESC", (self.user_id,))
         return [Dialog.model_validate_json(payload) for payload, in rows]
 
     def append_exchange(self, dialog_id: UUID, exchange: MessageExchange, action=None) -> None:
         with self.connection:
             self.connection.execute(
-                "INSERT INTO exchanges (dialog_id, payload) VALUES (?, ?)",
-                (str(dialog_id), exchange.model_dump_json()),
+                "INSERT INTO exchanges (dialog_id, payload) SELECT id, ? FROM dialogs WHERE id=? AND user_id=?",
+                (exchange.model_dump_json(), str(dialog_id), self.user_id),
             )
 
             if action:
                 self.insert_action(dialog_id, action)
 
     def insert_action(self, dialog_id, action):
-        self.connection.execute("INSERT INTO actions VALUES (?, ?, ?)",
-                                (str(action.id), str(dialog_id), action.model_dump_json()))
+        self.connection.execute("INSERT INTO actions SELECT ?, id, ? FROM dialogs WHERE id=? AND user_id=?",
+                                (str(action.id), action.model_dump_json(), str(dialog_id), self.user_id))
 
     def list_messages(self, dialog_id: UUID) -> list[HistoryMessage]:
         rows = self.connection.execute(
-            "SELECT payload FROM exchanges WHERE dialog_id = ? ORDER BY rowid", (str(dialog_id),)
+            "SELECT payload FROM exchanges WHERE dialog_id = (SELECT id FROM dialogs WHERE id=? AND user_id=?) ORDER BY rowid", (str(dialog_id), self.user_id)
         )
         history = []
         for payload, in rows:
@@ -96,63 +120,63 @@ class DialogStore:
 
     def list_memory(self, dialog_id: UUID) -> list[MemoryItem]:
         rows = self.connection.execute(
-            "SELECT payload FROM memory WHERE dialog_id = ? ORDER BY rowid", (str(dialog_id),)
+            "SELECT payload FROM memory WHERE dialog_id = (SELECT id FROM dialogs WHERE id=? AND user_id=?) ORDER BY rowid", (str(dialog_id), self.user_id)
         )
         return [MemoryItem.model_validate_json(payload) for payload, in rows]
 
     def get_memory(self, dialog_id: UUID, memory_id: UUID) -> MemoryItem | None:
         row = self.connection.execute(
-            "SELECT payload FROM memory WHERE id = ? AND dialog_id = ?",
-            (str(memory_id), str(dialog_id)),
+            "SELECT payload FROM memory WHERE id = ? AND dialog_id = (SELECT id FROM dialogs WHERE id=? AND user_id=?)",
+            (str(memory_id), str(dialog_id), self.user_id),
         ).fetchone()
         return MemoryItem.model_validate_json(row[0]) if row else None
 
     def update_memory(self, dialog_id: UUID, item: MemoryItem) -> None:
         with self.connection:
             self.connection.execute(
-                "UPDATE memory SET payload = ? WHERE id = ? AND dialog_id = ?",
-                (item.model_dump_json(), str(item.id), str(dialog_id)),
+                "UPDATE memory SET payload = ? WHERE id = ? AND dialog_id = (SELECT id FROM dialogs WHERE id=? AND user_id=?)",
+                (item.model_dump_json(), str(item.id), str(dialog_id), self.user_id),
             )
 
     def delete_memory(self, dialog_id: UUID, memory_id: UUID) -> bool:
         with self.connection:
             result = self.connection.execute(
-                "DELETE FROM memory WHERE id = ? AND dialog_id = ?",
-                (str(memory_id), str(dialog_id)),
+                "DELETE FROM memory WHERE id = ? AND dialog_id = (SELECT id FROM dialogs WHERE id=? AND user_id=?)",
+                (str(memory_id), str(dialog_id), self.user_id),
             )
         return result.rowcount == 1
 
     def list_actions(self, dialog_id: UUID) -> list[ActionProposal]:
         rows = self.connection.execute(
-            "SELECT payload FROM actions WHERE dialog_id = ? ORDER BY rowid", (str(dialog_id),)
+            "SELECT payload FROM actions WHERE dialog_id = (SELECT id FROM dialogs WHERE id=? AND user_id=?) ORDER BY rowid", (str(dialog_id), self.user_id)
         )
         return [ActionProposal.model_validate_json(payload) for payload, in rows]
 
     def get_action(self, dialog_id: UUID, action_id: UUID) -> ActionProposal | None:
         row = self.connection.execute(
-            "SELECT payload FROM actions WHERE id = ? AND dialog_id = ?",
-            (str(action_id), str(dialog_id)),
+            "SELECT payload FROM actions WHERE id = ? AND dialog_id = (SELECT id FROM dialogs WHERE id=? AND user_id=?)",
+            (str(action_id), str(dialog_id), self.user_id),
         ).fetchone()
         return ActionProposal.model_validate_json(row[0]) if row else None
 
     def update_action(self, dialog_id: UUID, action: ActionProposal) -> None:
         with self.connection:
             self.connection.execute(
-                "UPDATE actions SET payload = ? WHERE id = ? AND dialog_id = ?",
-                (action.model_dump_json(), str(action.id), str(dialog_id)),
+                "UPDATE actions SET payload = ? WHERE id = ? AND dialog_id = (SELECT id FROM dialogs WHERE id=? AND user_id=?)",
+                (action.model_dump_json(), str(action.id), str(dialog_id), self.user_id),
             )
 
-    def profile(self, owner, limit=None):
+    def profile(self, limit=None):
         rows = self.connection.execute(
-            "SELECT payload FROM profile WHERE owner=? ORDER BY rowid DESC LIMIT ?",
-            (owner, limit if limit is not None else -1),
+            "SELECT payload FROM profile WHERE user_id=? ORDER BY rowid DESC LIMIT ?",
+            (self.user_id, limit if limit is not None else -1),
         )
         return [MemoryItem.model_validate_json(payload) for payload, in rows]
 
     def recent(self, dialog_id):
         rows = self.connection.execute(
-            "SELECT payload FROM exchanges WHERE dialog_id=? ORDER BY rowid DESC LIMIT 3",
-            (str(dialog_id),),
+            "SELECT payload FROM exchanges WHERE dialog_id=(SELECT id FROM dialogs WHERE id=? AND user_id=?) ORDER BY rowid DESC LIMIT 3",
+            (str(dialog_id), self.user_id),
         )
         history = []
         for payload, in reversed(rows.fetchall()):
@@ -161,7 +185,7 @@ class DialogStore:
                 history.append({"role": message.role, "content": message.content[:1500]})
         return history
 
-    def decide(self, dialog_id, owner, action_id, confirm):
+    def decide(self, dialog_id, action_id, confirm):
         """Claim exactly once. Commit before contacting the remote order service."""
         with self.connection:
             self.connection.execute("BEGIN IMMEDIATE")
@@ -175,21 +199,21 @@ class DialogStore:
                 action.status = "processing"
             elif confirm and action.kind == "save_memory":
                 item = MemoryItem(id=uuid4(), content=action.description, is_demo=False,
-                                  updated_at=datetime.now(timezone.utc))
-                self.connection.execute("INSERT INTO profile VALUES (?, ?, ?)",
-                                        (str(item.id), owner, item.model_dump_json()))
+                                  updated_at=datetime.now(UTC))
+                self.connection.execute("INSERT INTO profile (id, owner, user_id, payload) VALUES (?, '', ?, ?)",
+                                        (str(item.id), self.user_id, item.model_dump_json()))
             elif confirm and action.kind in ("edit_memory", "delete_memory"):
-                row = self.connection.execute("SELECT payload FROM profile WHERE owner=? AND id=?",
-                                              (owner, str(action.memory_id))).fetchone()
+                row = self.connection.execute("SELECT payload FROM profile WHERE user_id=? AND id=?",
+                                              (self.user_id, str(action.memory_id))).fetchone()
                 item = MemoryItem.model_validate_json(row[0]) if row else None
                 if not item or item.updated_at != action.previous_update:
                     action.status = "stale"
                 elif action.kind == "delete_memory":
-                    self.connection.execute("DELETE FROM profile WHERE owner=? AND id=?", (owner, str(item.id)))
+                    self.connection.execute("DELETE FROM profile WHERE user_id=? AND id=?", (self.user_id, str(item.id)))
                 else:
                     item.content = action.description
-                    item.updated_at = datetime.now(timezone.utc)
-                    self.connection.execute("UPDATE profile SET payload=? WHERE owner=? AND id=?",
-                                            (item.model_dump_json(), owner, str(item.id)))
+                    item.updated_at = datetime.now(UTC)
+                    self.connection.execute("UPDATE profile SET payload=? WHERE user_id=? AND id=?",
+                                            (item.model_dump_json(), self.user_id, str(item.id)))
             self.update_action(dialog_id, action)
         return action, True

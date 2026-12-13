@@ -14,3 +14,4 @@ Thumbs.db
 .secrets/
 
 /nutri.sqlite3*
+/nutri-manual-test.sqlite3*

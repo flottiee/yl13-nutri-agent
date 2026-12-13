@@ -5,8 +5,24 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 from openai import APIConnectionError, APITimeoutError
+from pydantic import ValidationError
 
 from backend import access, main
+from backend.config import load_settings
+from backend.tests.browser import sign_in, signed_client
+
+
+def test_live_llm_requires_key(monkeypatch, tmp_path):
+    key = tmp_path / "key"
+    key.write_text("\n")
+    monkeypatch.setenv("OPENAI_API_KEY_FILE", str(key))
+    monkeypatch.setenv("LLM_MODE", "live")
+    with pytest.raises(ValidationError, match="LLM_MODE=live"):
+        load_settings()
+
+    key.unlink()
+    monkeypatch.setenv("LLM_MODE", "offline")
+    assert not load_settings().use_llm
 
 
 @pytest.fixture
@@ -17,6 +33,7 @@ def agent(monkeypatch):
         "API_PASSWORD_FILE", "API_REQUESTS_PER_MINUTE", "PUBLIC_ORIGIN",
     ):
         monkeypatch.delenv(variable, raising=False)
+    monkeypatch.setenv("CORS_ORIGINS", "http://localhost:5173")
     monkeypatch.setenv("DATABASE_PATH", ":memory:")
     agent = Mock()
     monkeypatch.setattr(main, "build_agent", Mock(return_value=agent))
@@ -24,7 +41,7 @@ def agent(monkeypatch):
 
 
 def test_health_and_cors(agent):
-    with TestClient(main.create_app()) as client:
+    with signed_client(main.create_app()) as client:
         health = client.get("/api/health")
         preflight = client.options(
             "/api/chat",
@@ -52,7 +69,7 @@ def test_chat_returns_answer_and_sources(agent):
         "chunks": [{"text": "Полный текст документа"}],
     }
 
-    with TestClient(main.create_app()) as client:
+    with signed_client(main.create_app()) as client:
         response = client.post("/api/chat", json={"message": " Тренировка дома "})
 
     assert response.status_code == 200
@@ -69,7 +86,7 @@ def test_chat_returns_answer_and_sources(agent):
 
 @pytest.mark.parametrize("body", [{}, {"message": "  "}, {"message": "а" * 4001}])
 def test_chat_rejects_invalid_input(agent, body):
-    with TestClient(main.create_app()) as client:
+    with signed_client(main.create_app()) as client:
         response = client.post("/api/chat", json=body)
 
     assert response.status_code == 422
@@ -86,7 +103,7 @@ def test_chat_handles_errors(agent, error, status):
     else:
         agent.respond.side_effect = error(request=httpx.Request("POST", "https://example.com"))
 
-    with TestClient(main.create_app()) as client:
+    with signed_client(main.create_app()) as client:
         response = client.post("/api/chat", json={"message": "Тренировка дома"})
 
     assert response.status_code == status
@@ -98,7 +115,7 @@ def test_chat_deadline_keeps_worker_slot_until_completion(agent, monkeypatch):
     release_worker = Event()
     agent.respond.side_effect = lambda _: release_worker.wait(5)
 
-    with TestClient(main.create_app()) as client:
+    with signed_client(main.create_app()) as client:
         try:
             response = client.post("/api/chat", json={"message": "Тренировка дома"})
             assert response.status_code == 504
@@ -116,7 +133,7 @@ def test_dialog_history_and_sources(agent):
         "sources": [{"source": "Таблица калорийности", "pages": "-", "page": None}],
     }
 
-    with TestClient(main.create_app()) as client:
+    with signed_client(main.create_app()) as client:
         assert client.get("/api/dialogs").json() == []
         created = client.post("/api/dialogs", json={"title": " Тренировки "})
         assert created.status_code == 201
@@ -156,7 +173,7 @@ def test_failed_message_leaves_history_empty_and_agent_refusal_is_stored(agent):
         RuntimeError("internal detail"),
         {"answer": "Запрос отклонён", "allowed": False, "sources": []},
     ]
-    with TestClient(main.create_app()) as client:
+    with signed_client(main.create_app()) as client:
         dialog = client.post("/api/dialogs").json()
         messages = f"/api/dialogs/{dialog['id']}/messages"
         assert client.post(messages, json={"message": " "}).status_code == 422
@@ -171,7 +188,7 @@ def test_failed_message_leaves_history_empty_and_agent_refusal_is_stored(agent):
 
 
 def test_demo_memory_and_action_decisions(agent):
-    with TestClient(main.create_app()) as client:
+    with signed_client(main.create_app()) as client:
         dialog = client.post("/api/dialogs", json={"demo": True}).json()
         assert dialog["demo"] is True
         path = f"/api/dialogs/{dialog['id']}"
@@ -223,7 +240,7 @@ def test_dialog_openapi_and_cors(agent, monkeypatch):
     memory = dialog + "/memory"
     action = dialog + "/actions"
     decision = action + "/{action_id}/decision"
-    with TestClient(main.create_app()) as client:
+    with signed_client(main.create_app()) as client:
         docs = client.get("/docs")
         assert docs.status_code == 200 and "/openapi.json" in docs.text
         schema = client.get("/openapi.json").json()
@@ -278,7 +295,7 @@ def test_data_survives_app_restart(agent, monkeypatch, tmp_path):
         "answer": "Ответ", "allowed": True,
         "sources": [{"source": "Руководство", "pages": "12", "page": 12}],
     }
-    with TestClient(main.create_app()) as client:
+    with signed_client(main.create_app()) as client:
         dialog = client.post("/api/dialogs", json={"demo": True}).json()
         cookies = dict(client.cookies)
         path = f"/api/dialogs/{dialog['id']}"
@@ -290,7 +307,7 @@ def test_data_survives_app_restart(agent, monkeypatch, tmp_path):
         decision = f"{path}/actions/{action['id']}/decision"
         assert client.put(decision, json={"decision": "confirm"}).status_code == 200
 
-    with TestClient(main.create_app(), cookies=cookies) as client:
+    with signed_client(main.create_app(), cookies=cookies) as client:
         assert client.get(path).json() == dialog
         assert client.get(f"{path}/messages").json() == [
             turn["user_message"], turn["assistant_message"]
@@ -299,7 +316,7 @@ def test_data_survives_app_restart(agent, monkeypatch, tmp_path):
         assert client.get(f"{path}/actions").json()[0]["status"] == "confirmed"
         assert client.delete(memory).status_code == 204
 
-    with TestClient(main.create_app(), cookies=cookies) as client:
+    with signed_client(main.create_app(), cookies=cookies) as client:
         assert client.get(f"{path}/memory").json() == []
 
 
@@ -314,10 +331,11 @@ def test_team_auth_origin_and_rate_limit(agent, monkeypatch, tmp_path):
     monkeypatch.setenv("API_REQUESTS_PER_MINUTE", "2")
     clock = Mock(return_value=100)
     monkeypatch.setattr(access, "monotonic", clock)
-    origin = "http://localhost:5173"
+    origin = "https://ui.example"
+    monkeypatch.setenv("CORS_ORIGINS", origin)
     auth = ("team", password)
 
-    with TestClient(main.create_app()) as client:
+    with TestClient(main.create_app(), base_url="https://nutri.flottiee.bond") as client:
         assert client.get("/api/health").status_code == 200
         assert client.get("/docs").status_code == 401
         assert client.get("/openapi.json", auth=auth).status_code == 200
@@ -335,6 +353,8 @@ def test_team_auth_origin_and_rate_limit(agent, monkeypatch, tmp_path):
         assert blocked.status_code == 401
         assert blocked.headers["WWW-Authenticate"].startswith("Basic ")
         assert blocked.headers["Access-Control-Allow-Origin"] == origin
+        assert client.get("/api/dialogs", auth=auth).status_code == 401
+        sign_in(client, auth=auth)
         assert client.post("/api/dialogs", auth=auth, headers={
             "Origin": "https://unknown.example",
         }).status_code == 403

@@ -6,7 +6,7 @@ FastAPI загружает общий RAG-индекс для тренера и 
 
 ## Запуск
 
-Для домашнего сервера используйте [инструкцию Docker Compose](DEPLOY.md).
+Начните с [настройки Яндекс ID и окружения](DEPLOY.md). Вход обязателен также для /api/chat и PDF.
 
 Из корня репозитория с Python 3.11 или новее.
 
@@ -14,6 +14,7 @@ FastAPI загружает общий RAG-индекс для тренера и 
 python3 -m venv .venv
 .venv/bin/python -m pip install -r backend/requirements.txt
 cp -n .env.example .env
+# Настройте локальные адреса и ключи по DEPLOY.md перед запуском.
 .venv/bin/python -m uvicorn backend.main:app --env-file .env --host 127.0.0.1 --port 8000
 ```
 
@@ -37,16 +38,13 @@ cp -n .env.example .env
 
 ```sh
 curl -fsS http://127.0.0.1:8000/api/health
-curl -fsS http://127.0.0.1:8000/api/dialogs \
-  -H 'Content-Type: application/json' \
-  --data '{"title":"Проверка интерфейса","demo":true}'
 ```
 
 Запускайте один процесс Uvicorn. При запуске Python напрямую
 диалоги по умолчанию хранятся в файле `nutri.sqlite3` рабочего каталога. Для хранения на диске
 задайте `DATABASE_PATH` с путём в существующем каталоге. Compose уже
 задаёт путь внутри постоянного volume и требует командный пароль.
-Диалоги изолированы по cookie пользователя.
+Диалоги и профиль принадлежат аккаунту. Cookie указывает на временную сессию.
 
 ## Тесты
 

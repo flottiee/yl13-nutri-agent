@@ -16,13 +16,19 @@ def main():
         password = secrets.token_hex(24)
         (work / "api_password").write_text(password)
         (work / "openai_api_key").touch()
+        (work / "yandex_client_secret").write_text(secrets.token_hex(24))
+        for name in ("api_password", "openai_api_key", "yandex_client_secret"):
+            (work / name).chmod(0o444)
         config = work / "compose.yaml"
         config.write_text((root / "compose.yaml").read_text()
                           .replace("build: .", f'build: "{root}"')
                           .replace("file: ./.secrets/", "file: ./"))
         cmd = ["docker", "compose", "-p", "nutri-check-" + uuid4().hex[:12], "-f", str(config)]
         env = dict(os.environ, NUTRI_PORT="0", NUTRI_BIND_HOST="127.0.0.1", API_USERNAME="test",
-                   MCP_URL="", OPENAI_BASE_URL="", AGENT_MAX_STEPS="2", API_REQUESTS_PER_MINUTE="60")
+                   PUBLIC_ORIGIN="https://nutri.invalid", FRONTEND_URL="", CORS_ORIGINS="",
+                   YANDEX_CLIENT_ID="fixture", YANDEX_REDIRECT_URI="", SESSION_TTL_SECONDS="600",
+                   MCP_URL="", LLM_MODE="offline", OPENAI_BASE_URL="",
+                   AGENT_MAX_STEPS="2", API_REQUESTS_PER_MINUTE="60")
         def compose(*args):
             return subprocess.check_output(cmd + list(args), text=True, env=env)
 
@@ -33,7 +39,19 @@ def main():
             compose("up", "-d", "--build", "--wait", "--wait-timeout", "120")
             with httpx.Client(auth=("test", password), timeout=30) as client:
                 api = base()
+                client.headers["Host"] = "nutri.invalid"
                 assert client.get(api + "/api/health").is_success
+                assert client.get(api + "/api/dialogs").status_code == 401
+                assert client.get(api + "/auth/login").status_code == 303
+                # Seed only the disposable DB. Exercise real middleware over loopback HTTP
+                # with an explicit Cookie header since production cookies require TLS.
+                sid = compose("exec", "-T", "api", "python", "-c",
+                              "import os,sqlite3; from backend.session import rotate; "
+                              "db=sqlite3.connect(os.environ['DATABASE_PATH']); "
+                              "print(rotate(db,'101','',600))").strip()
+                client.headers["Cookie"] = "__Host-nutri=" + sid
+                account = client.get(api + "/auth/me").json()
+                client.headers["X-CSRF-Token"] = account["csrf_token"]
                 path = "/api/dialogs/" + client.post(api + "/api/dialogs").json()["id"]
                 def send(text):
                     res = client.post(api + path + "/messages", json={"message": text})
@@ -49,9 +67,12 @@ def main():
                                   json={"decision":"confirm"}).json()["status"] == "confirmed"
                 compose("up", "-d", "--force-recreate", "--wait", "--wait-timeout", "120")
                 api = base()
+                assert client.get(api + "/auth/me").json() == account
                 assert len(client.get(api + path + "/messages").json()) == 4
                 item, = client.get(api + path + "/memory").json()
                 assert item["content"] == "тренируюсь утром"
+                assert client.post(api + "/auth/logout").status_code == 204
+                assert client.get(api + "/auth/me").status_code == 401
                 print("Compose: health, offline RAG, PDF, history and confirmed memory after recreation OK")
         finally:
             compose("down", "--volumes", "--rmi", "local")

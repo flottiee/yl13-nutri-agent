@@ -16,4 +16,4 @@ RUN install -d -m 0700 -o 10001 -g 10001 /var/lib/nutri /app/rag/data/cache \
 
 USER 10001:10001
 EXPOSE 8000
-CMD ["python", "-m", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1"]
+CMD ["python", "-m", "uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "1", "--no-access-log"]

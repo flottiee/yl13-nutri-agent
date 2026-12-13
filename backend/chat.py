@@ -1,5 +1,7 @@
 import asyncio
 import logging
+from contextvars import ContextVar
+from time import monotonic
 
 from fastapi import HTTPException, Request
 from openai import APIError, APITimeoutError
@@ -8,6 +10,12 @@ from .schemas import ChatResponse, ErrorResponse
 
 
 logger = logging.getLogger(__name__)
+chat_deadline: ContextVar[float] = ContextVar("chat_deadline", default=float("inf"))
+
+
+def check_chat_deadline() -> None:
+    if monotonic() >= chat_deadline.get():
+        raise TimeoutError
 
 CHAT_ERRORS = {
     500: {"model": ErrorResponse, "description": "Ошибка обработки сообщения"},
@@ -31,7 +39,11 @@ async def run_chat(request: Request, message: str, **context) -> ChatResponse:
     if state.chat_task is not None and not state.chat_task.done():
         raise HTTPException(503, "Агент уже обрабатывает запрос")
 
-    task = asyncio.create_task(asyncio.to_thread(state.agent.respond, message, **context))
+    token = chat_deadline.set(monotonic() + state.chat_timeout)
+    try:
+        task = asyncio.create_task(asyncio.to_thread(state.agent.respond, message, **context))
+    finally:
+        chat_deadline.reset(token)
     # Retrieve late failures even if the request times out or is cancelled.
     task.add_done_callback(retrieve_task_error)
     state.chat_task = task

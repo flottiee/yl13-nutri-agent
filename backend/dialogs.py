@@ -1,11 +1,13 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 
+from .agents import FACT, ORDER, suspicious
 from .chat import CHAT_ERRORS, run_chat
+from .products import ProductError
 from .schemas import (
     ActionDecision,
     ActionProposal,
@@ -21,11 +23,6 @@ from .schemas import (
     UserMessage,
 )
 from .storage import DialogStore
-from .session import session_owner
-from .agents import FACT, ORDER, suspicious
-from .products import ProductError
-
-Owner = Annotated[str, Depends(session_owner)]
 
 
 def demo_data(dialog: Dialog) -> tuple[list[MemoryItem], list[ActionProposal]]:
@@ -54,14 +51,14 @@ CONFLICT = {409: {"model": ErrorResponse, "description": "Уже принято 
 
 
 async def get_store(request: Request) -> DialogStore:
-    return request.app.state.store
+    return DialogStore(request.app.state.db, request.state.user_id)
 
 
 Store = Annotated[DialogStore, Depends(get_store)]
 
 
-async def require_dialog(dialog_id: UUID, store: Store, owner: Owner) -> Dialog:
-    dialog = store.get_dialog(dialog_id, owner)
+async def require_dialog(dialog_id: UUID, store: Store) -> Dialog:
+    dialog = store.get_dialog(dialog_id)
     if dialog is None:
         raise HTTPException(404, "Диалог не найден")
     return dialog
@@ -72,19 +69,19 @@ CurrentDialog = Annotated[Dialog, Depends(require_dialog)]
 
 @router.post("", status_code=201, tags=["Диалоги"])
 async def create_dialog(
-    store: Store, owner: Owner, body: Annotated[DialogCreate, Body()] = DialogCreate()
+    store: Store, body: Annotated[DialogCreate, Body(default_factory=DialogCreate)]
 ) -> Dialog:
     dialog = Dialog(
-        id=uuid4(), title=body.title, demo=body.demo, created_at=datetime.now(timezone.utc)
+        id=uuid4(), title=body.title, demo=body.demo, created_at=datetime.now(UTC)
     )
     memory, actions = demo_data(dialog) if dialog.demo else ([], [])
-    store.create_dialog(owner, dialog, memory, actions)
+    store.create_dialog(dialog, memory, actions)
     return dialog
 
 
 @router.get("", tags=["Диалоги"])
-async def list_dialogs(store: Store, owner: Owner) -> list[Dialog]:
-    return store.list_dialogs(owner)
+async def list_dialogs(store: Store) -> list[Dialog]:
+    return store.list_dialogs()
 
 
 @router.get("/{dialog_id}", tags=["Диалоги"], responses=NOT_FOUND)
@@ -97,12 +94,12 @@ async def get_dialog(dialog: CurrentDialog) -> Dialog:
     responses={**NOT_FOUND, **CHAT_ERRORS},
 )
 async def send_message(
-    body: ChatRequest, request: Request, dialog: CurrentDialog, store: Store, owner: Owner
+    body: ChatRequest, request: Request, dialog: CurrentDialog, store: Store
 ) -> MessageExchange:
     user_message = UserMessage(
-        id=uuid4(), role="user", content=body.message, created_at=datetime.now(timezone.utc)
+        id=uuid4(), role="user", content=body.message, created_at=datetime.now(UTC)
     )
-    memory = [item.content for item in store.profile(owner, limit=20)]
+    memory = [item.content for item in store.profile(limit=20)]
     history = store.recent(dialog.id)
     context = {"memory": memory, "history": history} if memory or history else {}
     result = await run_chat(request, body.message, **context)
@@ -127,7 +124,7 @@ async def send_message(
         id=uuid4(),
         role="assistant",
         content=result.answer,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
         allowed=result.allowed,
         sources=result.sources,
     )
@@ -143,12 +140,12 @@ async def list_messages(dialog: CurrentDialog, store: Store) -> list[HistoryMess
 
 
 @router.get("/{dialog_id}/memory", tags=["Память"], responses=NOT_FOUND)
-async def list_memory(dialog: CurrentDialog, store: Store, owner: Owner) -> list[MemoryItem]:
-    return store.list_memory(dialog.id) + store.profile(owner)
+async def list_memory(dialog: CurrentDialog, store: Store) -> list[MemoryItem]:
+    return store.list_memory(dialog.id) + store.profile()
 
 
-def propose_change(store, dialog, owner, memory_id, content=None):
-    item = next((i for i in store.profile(owner) if i.id == memory_id), None)
+def propose_change(store, dialog, memory_id, content=None):
+    item = next((i for i in store.profile() if i.id == memory_id), None)
     if item is None:
         raise HTTPException(404, "Запись памяти не найдена")
     action = ActionProposal(id=uuid4(), kind="edit_memory" if content else "delete_memory",
@@ -161,12 +158,12 @@ def propose_change(store, dialog, owner, memory_id, content=None):
 
 
 @router.patch("/{dialog_id}/memory/{memory_id}", tags=["Память"], responses=NOT_FOUND)
-async def update_memory(memory_id: UUID, body: MemoryUpdate, dialog: CurrentDialog, store: Store, owner: Owner) -> MemoryItem | ActionProposal:
+async def update_memory(memory_id: UUID, body: MemoryUpdate, dialog: CurrentDialog, store: Store) -> MemoryItem | ActionProposal:
     item = store.get_memory(dialog.id, memory_id)
     if item is None:
-        return propose_change(store, dialog, owner, memory_id, body.content)
+        return propose_change(store, dialog, memory_id, body.content)
     item.content = body.content
-    item.updated_at = datetime.now(timezone.utc)
+    item.updated_at = datetime.now(UTC)
     store.update_memory(dialog.id, item)
     return item
 
@@ -174,9 +171,9 @@ async def update_memory(memory_id: UUID, body: MemoryUpdate, dialog: CurrentDial
 @router.delete(
     "/{dialog_id}/memory/{memory_id}", status_code=204, tags=["Память"], responses={**NOT_FOUND, 202: {"model": ActionProposal}}
 )
-async def delete_memory(memory_id: UUID, dialog: CurrentDialog, store: Store, owner: Owner) -> Response:
+async def delete_memory(memory_id: UUID, dialog: CurrentDialog, store: Store) -> Response:
     if not store.delete_memory(dialog.id, memory_id):
-        action = propose_change(store, dialog, owner, memory_id)
+        action = propose_change(store, dialog, memory_id)
         return Response(action.model_dump_json(), status_code=202, media_type="application/json")
     return Response(status_code=204)
 
@@ -191,10 +188,10 @@ async def list_actions(dialog: CurrentDialog, store: Store) -> list[ActionPropos
     responses={**NOT_FOUND, **CONFLICT},
 )
 async def decide_action(
-    action_id: UUID, body: ActionDecision, request: Request, dialog: CurrentDialog, store: Store, owner: Owner
+    action_id: UUID, body: ActionDecision, request: Request, dialog: CurrentDialog, store: Store
 ) -> ActionProposal:
     confirm = body.decision == "confirm"
-    action, claimed = store.decide(dialog.id, owner, action_id, confirm)
+    action, claimed = store.decide(dialog.id, action_id, confirm)
     if action is None:
         raise HTTPException(404, "Действие не найдено")
     if not claimed:

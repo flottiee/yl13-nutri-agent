@@ -12,16 +12,24 @@ services:
       API_PASSWORD_FILE: /run/secrets/api_password
       API_REQUESTS_PER_MINUTE: "${API_REQUESTS_PER_MINUTE:-60}"
       PUBLIC_ORIGIN: "${PUBLIC_ORIGIN:-https://nutri.flottiee.bond}"
-      CORS_ORIGINS: "${CORS_ORIGINS-http://localhost:5173,http://127.0.0.1:5173,http://localhost:3000,http://127.0.0.1:3000}"
+      CORS_ORIGINS: "${CORS_ORIGINS:-}"
+      FRONTEND_URL: "${FRONTEND_URL:-}"
+      YANDEX_CLIENT_ID: "${YANDEX_CLIENT_ID:?Set YANDEX_CLIENT_ID}"
+      YANDEX_CLIENT_SECRET_FILE: /run/secrets/yandex_client_secret
+      YANDEX_REDIRECT_URI: "${YANDEX_REDIRECT_URI:-}"
+      SESSION_TTL_SECONDS: "${SESSION_TTL_SECONDS:-604800}"
       CHAT_TIMEOUT_SECONDS: "${CHAT_TIMEOUT_SECONDS:-20}"
       MCP_URL: "${MCP_URL:-}"
       MCP_TIMEOUT_SECONDS: "${MCP_TIMEOUT_SECONDS:-5}"
       AGENT_MAX_STEPS: "${AGENT_MAX_STEPS:-2}"
       RAG_EMBEDDING_MODEL: hashing
+      LLM_MODE: "${LLM_MODE:-live}"
       OPENAI_API_KEY_FILE: /run/secrets/openai_api_key
       OPENAI_MODEL: "${OPENAI_MODEL:-gpt-4o-mini}"
       OPENAI_BASE_URL: "${OPENAI_BASE_URL:-}"
+      OPENAI_PROJECT: "${OPENAI_PROJECT:-}"
     secrets:
+      - yandex_client_secret
       - api_password
       - openai_api_key
     volumes:
@@ -60,3 +68,5 @@ secrets:
     file: ./.secrets/api_password
   openai_api_key:
     file: ./.secrets/openai_api_key
+  yandex_client_secret:
+    file: ./.secrets/yandex_client_secret

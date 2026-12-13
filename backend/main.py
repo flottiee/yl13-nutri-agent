@@ -1,33 +1,40 @@
 import asyncio
-import sqlite3
 import logging
+import sqlite3
 from contextlib import asynccontextmanager, closing, suppress
-
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 
 from rag.agent import OpenAIChatClient
-from .llm_response import checked_message
 
+from .access import Access
 from .agents import FACT, ORDER, PDF_DIR, build_agent
-from .products import ProductClient
-from .access import TestAPIAccess
+from .auth import router as auth_router
 from .chat import CHAT_ERRORS, ProviderResponseError, run_chat
 from .config import load_settings
 from .dialogs import router as dialogs_router
+from .llm_response import checked_message
+from .products import ProductClient
 from .schemas import ChatRequest, ChatResponse, HealthResponse
-from .storage import DialogStore
+from .storage import migrate
 
 
 class BoundedChatClient(OpenAIChatClient):
-    def response_text(self, response):
+    def complete(self, messages, **kwargs):
         try:
-            return checked_message(response).content
-        except ValueError:
+            return super().complete(messages, **kwargs)
+        except (AttributeError, TypeError, ValueError):
             raise ProviderResponseError() from None
+
+    def response_text(self, response):
+        content = checked_message(response).content
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("В ответе нет текста")
+        return content
 
 
 def create_app() -> FastAPI:
@@ -40,20 +47,30 @@ def create_app() -> FastAPI:
             logging.getLogger(namespace).setLevel(logging.CRITICAL + 1)
         logging.getLogger("uvicorn.access").disabled = True
         llm = None
-        if settings.openai_api_key is not None:
+        if settings.use_llm:
+            endpoint = settings.openai_base_url or "https://api.openai.com/v1"
+            headers = None
+            if urlsplit(endpoint).hostname == "ai.api.cloud.yandex.net":
+                headers = {"x-data-logging-enabled": "false"}
             llm = BoundedChatClient(
                 model=settings.openai_model,
                 api_key=settings.openai_api_key.get_secret_value(),
-                base_url=settings.openai_base_url,
+                base_url=endpoint,
+                project=settings.openai_project,
+                default_headers=headers,
             )
             llm.client = llm.client.with_options(
                 timeout=settings.chat_timeout, max_retries=0
             )
+            logging.getLogger("uvicorn.error.llm").info("LLM enabled model=%s", settings.openai_model)
+        else:
+            logging.getLogger("uvicorn.error.llm").info("LLM offline mode")
         app.state.chat_task = None
         app.state.chat_timeout = settings.chat_timeout
         try:
             with closing(sqlite3.connect(settings.database_path)) as connection:
-                app.state.store = DialogStore(connection)
+                migrate(connection)
+                app.state.db = connection
                 app.state.products = ProductClient(settings.mcp_url, settings.mcp_timeout)
                 app.state.agent = await asyncio.to_thread(
                     build_agent, embedding=settings.embedding_model, llm=llm,
@@ -68,20 +85,18 @@ def create_app() -> FastAPI:
             if llm is not None:
                 llm.client.close()
 
-    app = FastAPI(title="AI-нутрициолог + тренер", lifespan=lifespan)
-    app.add_middleware(
-        TestAPIAccess,
-        username=settings.api_username,
-        password=settings.api_password.get_secret_value() if settings.api_password else None,
-        requests_per_minute=settings.api_requests_per_minute,
-        allowed_origins=settings.cors_origins,
-    )
+    app = FastAPI(title="AI-нутрициолог + тренер", lifespan=lifespan, redirect_slashes=False,
+                  docs_url=None if settings.secure else "/docs",
+                  redoc_url=None if settings.secure else "/redoc")
+    app.state.settings = settings
+    app.include_router(auth_router)
+    app.add_middleware(Access, settings=settings)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
         allow_credentials=True,
         allow_methods=["GET", "POST", "PATCH", "DELETE", "PUT"],
-        allow_headers=["Content-Type", "Authorization"],
+        allow_headers=["Content-Type", "Authorization", "X-CSRF-Token"],
         expose_headers=["Retry-After"],
     )
 

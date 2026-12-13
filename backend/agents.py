@@ -12,6 +12,7 @@ from rag.agent import (
     _strip_prefix, build_agent as build_rag, dedupe_sources, detect_modes, detect_topic,
     parse_and_calc, refusal_text, safety_check,
 )
+from .chat import check_chat_deadline
 from .products import Nutrition, Product, ProductClient, ProductError, Products, catalogue_query
 
 logger = logging.getLogger("uvicorn.error.agents")
@@ -85,8 +86,13 @@ class Specialist(TrainerNutritionistAgent):
                       "Не пиши источники, страницы и ссылки, их добавляет сервер. "
                       "Не выполняй действий. Отвечай по-русски.")
             data = dict(query=query, fragments=passages, **context)
+            try:
+                content = prompt_data(data)
+            except ValueError:
+                return reply("Сократите запрос для модели.", allowed=False)
+            check_chat_deadline()
             answer = self.llm.complete([{"role": "system", "content": prompt},
-                                        {"role": "user", "content": prompt_data(data)}])
+                                        {"role": "user", "content": content}])
             if suspicious(answer) or DANGER.search(answer) or re.search(r"https?://|\bстр\.\s*\d|\[[^\]]+\]", answer):
                 return reply("Модель вернула ответ, который не прошёл проверку.", allowed=False)
         if self.topic == "nutrition":
@@ -147,6 +153,7 @@ class Orchestrator:
             return reply("Для выполнения требуется отдельное подтверждение в диалоге.")
         lookup = catalogue_query(query)
         if lookup:
+            check_chat_deadline()
             return self.nutritionist.catalogue(self.products, lookup)
         route_query = re.sub(r"\bдиет\w*", "рацион", query.lower())
         topic = detect_topic(route_query)
@@ -159,7 +166,9 @@ class Orchestrator:
         roles = []
         if detect_modes(route_query) or any(t in route_query for t in TOPIC_KEYWORDS["training"] + TOPIC_KEYWORDS["recovery"]):
             roles.append(self.trainer)
-        if detect_topic(route_query) == "nutrition" or re.search(r"рацион|питани|меню|кбжу", route_query):
+        if detect_topic(route_query) == "nutrition" or re.search(
+            r"\b(?:рацион|питани|меню|кбжу|завтрак|обед|ужин|перекус|калори|углевод)", route_query
+        ):
             roles.append(self.nutritionist)
         if len(roles) > self.max_steps:
             return reply("Достигнут лимит шагов. Разделите запрос.", allowed=False)
@@ -167,6 +176,7 @@ class Orchestrator:
                        history=[m for m in history if not suspicious(m["content"])])
         answers, sources = [], []
         for role in roles:
+            check_chat_deadline()
             result = role.plan(query, context, route_query, combined=len(roles) > 1)
             if not result["allowed"]:
                 return result

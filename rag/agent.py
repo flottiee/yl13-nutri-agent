@@ -274,9 +274,11 @@ class LLMClient:
 class OpenAIChatClient(LLMClient):
     """Клиент Chat Completions (OpenAI или совместимый endpoint)."""
 
-    def __init__(self, model="gpt-4o-mini", api_key=None, base_url=None):
+    def __init__(self, model="gpt-4o-mini", api_key=None, base_url=None, *, project=None,
+                 default_headers=None):
         from openai import OpenAI
-        self.client = OpenAI(api_key=api_key, base_url=base_url)
+        self.client = OpenAI(api_key=api_key, base_url=base_url, project=project,
+                             default_headers=default_headers)
         self.model = model
 
     def complete(self, messages, **kwargs):

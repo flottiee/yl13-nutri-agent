@@ -6,7 +6,7 @@ from typing import Annotated, Literal
 
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 logger = logging.getLogger("uvicorn.error.products")
 ProductID = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_-]{1,48}$")]
@@ -35,6 +35,13 @@ class Nutrition(Result):
 class Receipt(Result):
     simulated: Literal[True]
     order_id: ProductID
+
+    @field_validator("simulated", mode="before")
+    @classmethod
+    def require_simulation(cls, value):
+        if value is not True:
+            raise ValueError("Ожидается учебная квитанция")
+        return value
 
 
 class ProductError(Exception):
