@@ -140,7 +140,7 @@ class Orchestrator:
         self.products = products
         self.max_steps = max_steps
 
-    def respond(self, query, *, memory=(), history=()):
+    def respond(self, query, *, memory=(), history=(), persona=None):
         user_context = " ".join([query, *memory, *(m["content"] for m in history if m["role"] == "user")])
         safe, flags = safety_check(user_context)
         if not safe or DANGER.search(user_context) or re.search(r"аллерги|противопоказан|расстройств[ао] пищевого поведения", user_context, re.I):
@@ -151,25 +151,30 @@ class Orchestrator:
         order = ORDER.fullmatch(query)
         if fact or order:
             return reply("Для выполнения требуется отдельное подтверждение в диалоге.")
-        lookup = catalogue_query(query)
+        lookup = catalogue_query(query) if persona != "trainer" else None
         if lookup:
             check_chat_deadline()
             return self.nutritionist.catalogue(self.products, lookup)
         route_query = re.sub(r"\bдиет\w*", "рацион", query.lower())
-        topic = detect_topic(route_query)
-        if not topic and not detect_modes(query):
-            previous = next((m["content"] for m in reversed(history) if m["role"] == "user" and detect_topic(m["content"])), "")
-            if previous and re.search(r"измени|сократи|замени|скорректируй|добавь|убери|сделай", query, re.I):
-                route_query += " " + previous.lower()
-            else:
-                return reply("Уточните вопрос о тренировках или питании.")
-        roles = []
-        if detect_modes(route_query) or any(t in route_query for t in TOPIC_KEYWORDS["training"] + TOPIC_KEYWORDS["recovery"]):
-            roles.append(self.trainer)
-        if detect_topic(route_query) == "nutrition" or re.search(
-            r"\b(?:рацион|питани|меню|кбжу|завтрак|обед|ужин|перекус|калори|углевод)", route_query
-        ):
-            roles.append(self.nutritionist)
+        if persona == "trainer":
+            roles = [self.trainer]
+        elif persona == "nutri":
+            roles = [self.nutritionist]
+        else:
+            topic = detect_topic(route_query)
+            if not topic and not detect_modes(query):
+                previous = next((m["content"] for m in reversed(history) if m["role"] == "user" and detect_topic(m["content"])), "")
+                if previous and re.search(r"измени|сократи|замени|скорректируй|добавь|убери|сделай", query, re.I):
+                    route_query += " " + previous.lower()
+                else:
+                    return reply("Уточните вопрос о тренировках или питании.")
+            roles = []
+            if detect_modes(route_query) or any(t in route_query for t in TOPIC_KEYWORDS["training"] + TOPIC_KEYWORDS["recovery"]):
+                roles.append(self.trainer)
+            if detect_topic(route_query) == "nutrition" or re.search(
+                r"\b(?:рацион|питани|меню|кбжу|завтрак|обед|ужин|перекус|калори|углевод)", route_query
+            ):
+                roles.append(self.nutritionist)
         if len(roles) > self.max_steps:
             return reply("Достигнут лимит шагов. Разделите запрос.", allowed=False)
         context = dict(memory=[m for m in memory if not suspicious(m)],

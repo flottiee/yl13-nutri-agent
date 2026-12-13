@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from rag.agent import OpenAIChatClient
 
@@ -121,6 +122,17 @@ def create_app() -> FastAPI:
         return FileResponse(path, media_type="application/pdf")
 
     app.include_router(dialogs_router)
+    web = Path(__file__).resolve().parents[1] / "frontend" / "dist"
+    if (web / "index.html").is_file():
+        @app.get("/", include_in_schema=False)
+        async def frontend_index():
+            return FileResponse(web / "index.html")
+
+        @app.get("/favicon.svg", include_in_schema=False)
+        async def frontend_favicon():
+            return FileResponse(web / "favicon.svg")
+
+        app.mount("/assets", StaticFiles(directory=web / "assets"), name="frontend-assets")
     return app
 
 

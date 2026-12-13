@@ -2,6 +2,7 @@ name: nutri-agent-server
 
 services:
   api:
+    # The multi-stage build bundles the web UI on the API origin.
     build: .
     ports:
       - "${NUTRI_BIND_HOST:-127.0.0.1}:${NUTRI_PORT:-18083}:8000"

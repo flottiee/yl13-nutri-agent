@@ -19,6 +19,7 @@ from .schemas import (
     HistoryMessage,
     MemoryItem,
     MemoryUpdate,
+    PersonaName,
     MessageExchange,
     UserMessage,
 )
@@ -72,7 +73,8 @@ async def create_dialog(
     store: Store, body: Annotated[DialogCreate, Body(default_factory=DialogCreate)]
 ) -> Dialog:
     dialog = Dialog(
-        id=uuid4(), title=body.title, demo=body.demo, created_at=datetime.now(UTC)
+        id=uuid4(), title=body.title, demo=body.demo, created_at=datetime.now(UTC),
+        persona=body.persona,
     )
     memory, actions = demo_data(dialog) if dialog.demo else ([], [])
     store.create_dialog(dialog, memory, actions)
@@ -80,8 +82,8 @@ async def create_dialog(
 
 
 @router.get("", tags=["Диалоги"])
-async def list_dialogs(store: Store) -> list[Dialog]:
-    return store.list_dialogs()
+async def list_dialogs(store: Store, persona: PersonaName | None = None) -> list[Dialog]:
+    return store.list_dialogs(persona)
 
 
 @router.get("/{dialog_id}", tags=["Диалоги"], responses=NOT_FOUND)
@@ -102,6 +104,8 @@ async def send_message(
     memory = [item.content for item in store.profile(limit=20)]
     history = store.recent(dialog.id)
     context = {"memory": memory, "history": history} if memory or history else {}
+    if dialog.persona:
+        context["persona"] = dialog.persona
     result = await run_chat(request, body.message, **context)
     proposal = None
     if result.allowed and not suspicious(body.message):
@@ -114,10 +118,13 @@ async def send_message(
                                           description=content, status="pending", is_demo=False)
             else:
                 result.answer = "Сократите запись памяти до 1000 символов."
+        elif order and dialog.persona == "trainer":
+            result.answer = "Для учебного заказа откройте чат нутрициолога или совместный чат."
         elif order and request.app.state.products.url:
             proposal = ActionProposal(id=uuid4(), kind="create_order", title="Подтвердить учебный заказ?",
                                       description=f"Одна единица {order[1]}. Реальный заказ не оформляется.",
                                       product_id=order[1], status="pending", is_demo=False)
+            result.answer = "Это симуляция заказа. Подтвердите её в разделе действий."
         elif order:
             result.answer = "Каталог не подключён. Учебный заказ недоступен."
     assistant_message = AssistantMessage(

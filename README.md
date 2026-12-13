@@ -8,7 +8,7 @@
 | Frontend | [`frontend/`](frontend/README.md) | Интерфейс, состояния загрузки и ошибок, подключение к API |
 | RAG и база знаний | [`rag/`](rag/README.md) | Документы, поиск по ним и данные для ссылок на источники |
 
-Для запуска API настройте [Яндекс ID](backend/DEPLOY.md). Для подключения интерфейса используйте [HTTP-контракт](backend/API.md).
+Frontend, API и RAG запускаются одним Docker Compose. Настройте [Яндекс ID](backend/DEPLOY.md). См. [HTTP-контракт](backend/API.md) и [статус интеграции](STATUS.md).
 
 ## Как работать параллельно
 

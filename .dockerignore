@@ -13,3 +13,13 @@
 
 !rag/data/docs/
 !rag/data/docs/*.pdf
+
+!frontend/
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/index.html
+!frontend/vite.config.js
+!frontend/public/
+!frontend/public/**
+!frontend/src/
+!frontend/src/**

@@ -1,7 +1,7 @@
 # Развёртывание Nutri Agent на домашнем сервере
 
-Compose запускает один FastAPI-процесс с Python 3.12 и офлайн-энкодером
-Hashing. Лимиты контейнера по умолчанию составляют 1 CPU и 768 МиБ памяти.
+Compose собирает React через Node и запускает один FastAPI-процесс с
+Python 3.12 и энкодером Hashing. FastAPI раздаёт frontend и API на одном origin. Лимиты контейнера по умолчанию составляют 1 CPU и 768 МиБ памяти.
 PostgreSQL, Redis и отдельный контейнер поиска для этого этапа не нужны.
 Данные диалогов хранятся в SQLite на локальном Docker volume.
 
@@ -36,21 +36,17 @@ SESSION_TTL_SECONDS=604800
 
 Заполните ID и создайте файл секрета с правами 0600 в каталоге 0700.
 Напрямую Python также читает YANDEX_CLIENT_SECRET, файл приоритетнее.
-Для отдельного UI можно поставить FRONTEND_URL=http://127.0.0.1:5173.
-Адреса origin задаются без пути и завершающего слеша. Не смешивайте
-localhost и 127.0.0.1. Используйте только доверенные сервисы на этом хосте,
-так как cookie общая для портов. HTTP разрешён только на loopback.
+Используйте один origin и одно имя хоста. HTTP разрешён на loopback.
 
 ```sh
+npm --prefix frontend ci
+npm --prefix frontend run build
 .venv/bin/python -m uvicorn backend.main:app --env-file .env --host 127.0.0.1 --port 8000 --no-access-log
 ```
 
-Без UI откройте /auth/login, затем /auth/me. Если корень после входа
-показывает 404, это ожидаемо для отдельного API. В консоли на странице
-/auth/me можно определить функции из [API.md](API.md) и вызвать
-`await restore()`, `await call("/api/dialogs", "POST", {demo:true})`,
-`await restore()` и `await logout()`. Swagger доступен локально для просмотра
-схем. Для записи через браузер нужен заголовок X-CSRF-Token.
+Откройте `http://127.0.0.1:8000/`. Для Vite с горячей перезагрузкой см.
+[запуск frontend](../frontend/README.md).
+
 
 ## Первый запуск Compose
 
@@ -246,6 +242,37 @@ PY
 в одноразовой БД. Для проверки реального OAuth используйте сценарий ниже.
 
 ## Домашний сервер и HTTPS
+
+Для интеграционной версии корневой маршрут и assets должны доходить до того
+же upstream, что и API и OAuth. Используйте существующий Compose-проект
+`nutri-agent-stage2` при обновлении его томов. Выполните онлайн-копию SQLite
+из предыдущего раздела. Задайте настройки в `.env`:
+
+```dotenv
+NUTRI_BIND_HOST=127.0.0.1
+NUTRI_PORT=18083
+PUBLIC_ORIGIN=https://nutri.flottiee.bond
+FRONTEND_URL=https://nutri.flottiee.bond
+YANDEX_REDIRECT_URI=https://nutri.flottiee.bond/auth/callback
+LLM_MODE=live
+```
+
+Из каталога интеграционной версии с настроенными секретами:
+
+```sh
+docker compose -p nutri-agent-stage2 config -q
+docker compose -p nutri-agent-stage2 up -d --build --wait --wait-timeout 120
+docker compose -p nutri-agent-stage2 ps
+curl -fsS http://127.0.0.1:18083/api/health
+curl -fsS -u team -H 'Host: nutri.flottiee.bond' http://127.0.0.1:18083/ >/dev/null
+```
+
+HTTPS-прокси направляет весь домен на `http://127.0.0.1:18083`, сохраняя
+`Host: nutri.flottiee.bond`. Зарегистрируйте точный callback в Яндекс ID.
+Каталог подключается только при наличии адреса командного MCP-сервера
+в `MCP_URL`. Ошибка каталога отображается в чате. Адрес внутри Compose
+должен быть достижим из API-контейнера.
+
 
 Для текущего развёртывания используйте каталог
 `/srv/storage/services/nutri-agent-stage2` и явное имя проекта

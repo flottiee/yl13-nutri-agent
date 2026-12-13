@@ -1,0 +1,50 @@
+/* Дизайн-токены: цвета, тени, радиусы. Перенесены из референс-макета. */
+:root,
+[data-theme="light"] {
+  --bg: #F7F8FA;
+  --surface: #FFFFFF;
+  --surface-subtle: #F3F4F6;
+  --border: #EAECEF;
+  --text: #111827;
+  --text-muted: #6B7280;
+  --text-light: #9CA3AF;
+  --primary: #111827;
+  --primary-text: #FFFFFF;
+  --trainer: #4F46E5;
+  --trainer-soft: #EEF2FF;
+  --nutri: #059669;
+  --nutri-soft: #ECFDF5;
+  --warning: #B45309;
+  --warning-soft: #FEF3C7;
+  --danger: #DC2626;
+  --grid-line: #EAECEF;
+  --overlay: rgba(17, 24, 39, 0.45);
+  --shadow-sm: 0 1px 2px rgba(17, 24, 39, 0.04);
+  --shadow-md: 0 10px 28px rgba(17, 24, 39, 0.06);
+  --radius-lg: 20px;
+  --radius-md: 14px;
+  --radius-sm: 10px;
+}
+
+[data-theme="dark"] {
+  --bg: #0B0D11;
+  --surface: #13161C;
+  --surface-subtle: #1B1F27;
+  --border: #232834;
+  --text: #F3F4F6;
+  --text-muted: #9CA3AF;
+  --text-light: #6B7280;
+  --primary: #F9FAFB;
+  --primary-text: #111827;
+  --trainer: #818CF8;
+  --trainer-soft: rgba(99, 102, 241, 0.14);
+  --nutri: #34D399;
+  --nutri-soft: rgba(16, 185, 129, 0.14);
+  --warning: #FBBF24;
+  --warning-soft: rgba(251, 191, 36, 0.12);
+  --danger: #F87171;
+  --grid-line: #232834;
+  --overlay: rgba(0, 0, 0, 0.6);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 12px 30px rgba(0, 0, 0, 0.35);
+}

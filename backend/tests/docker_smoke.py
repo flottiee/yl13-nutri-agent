@@ -1,5 +1,6 @@
 """Run from repo root. Uses an isolated Compose project and disposable volumes."""
 import os
+import re
 import secrets
 import subprocess
 import tempfile
@@ -42,6 +43,11 @@ def main():
                 client.headers["Host"] = "nutri.invalid"
                 assert client.get(api + "/api/health").is_success
                 assert client.get(api + "/api/dialogs").status_code == 401
+                page = client.get(api + "/")
+                page.raise_for_status()
+                asset = re.search(r'src="(/assets/[^"]+\.js)"', page.text)[1]
+                assert "javascript" in client.get(api + asset).headers["content-type"]
+                assert httpx.get(api + "/", headers={"Host": "nutri.invalid"}).status_code == 401
                 assert client.get(api + "/auth/login").status_code == 303
                 # Seed only the disposable DB. Exercise real middleware over loopback HTTP
                 # with an explicit Cookie header since production cookies require TLS.
@@ -73,7 +79,7 @@ def main():
                 assert item["content"] == "тренируюсь утром"
                 assert client.post(api + "/auth/logout").status_code == 204
                 assert client.get(api + "/auth/me").status_code == 401
-                print("Compose: health, offline RAG, PDF, history and confirmed memory after recreation OK")
+                print("Compose: frontend assets, health, offline RAG, PDF, history and confirmed memory after recreation OK")
         finally:
             compose("down", "--volumes", "--rmi", "local")
 

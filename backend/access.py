@@ -60,6 +60,10 @@ class Access:
         path = request.scope["path"]
         if path in {"/auth/login", "/auth/callback"} and request.method == "GET":
             return self.limited(path, peer)
+        if request.method in {"GET", "HEAD"} and (
+            path in {"/", "/favicon.svg"} or path.startswith("/assets/")
+        ):
+            return None
         if path in {"/docs", "/openapi.json", "/redoc", "/docs/oauth2-redirect"}:
             return None
 
