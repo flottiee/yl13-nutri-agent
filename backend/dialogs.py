@@ -7,7 +7,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 
 from .agents import FACT, ORDER, suspicious
 from .chat import CHAT_ERRORS, run_chat
-from .products import ProductError
+from .products import ProductError, catalogue_query
 from .schemas import (
     ActionDecision,
     ActionProposal,
@@ -102,7 +102,13 @@ async def send_message(
         id=uuid4(), role="user", content=body.message, created_at=datetime.now(UTC)
     )
     memory = [item.content for item in store.profile(limit=20)]
-    history = store.recent(dialog.id)
+    history = []
+    for exchange in store.recent(dialog.id):
+        # Derive catalogue provenance from the original command, including legacy exchanges.
+        if dialog.persona != "trainer" and catalogue_query(exchange.user_message.content):
+            continue
+        for message in (exchange.user_message, exchange.assistant_message):
+            history.append({"role": message.role, "content": message.content[:1500]})
     context = {"memory": memory, "history": history} if memory or history else {}
     if dialog.persona:
         context["persona"] = dialog.persona

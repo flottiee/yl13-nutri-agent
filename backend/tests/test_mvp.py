@@ -1,6 +1,7 @@
 import asyncio
 import json
 from unittest.mock import AsyncMock, Mock
+from uuid import UUID
 
 import httpx
 import pytest
@@ -10,6 +11,7 @@ from pydantic import ValidationError
 from backend import chat, main, products
 from backend.agents import Orchestrator
 from backend.products import Product, ProductClient, ProductError, Products, Receipt
+from backend.schemas import ActionProposal
 from backend.tests import catalogue
 from backend.tests.browser import sign_in, signed_client
 from rag.agent import TrainerNutritionistAgent
@@ -195,7 +197,11 @@ def test_sdk_over_streamable_http(monkeypatch):
                 with pytest.raises(ProductError):
                     await client.read("get_product", {"product_id": "missing"})
                 assert not catalogue.orders
-                action = Mock(id="873b6476-8aee-4881-89ea-f7db86f65569", product_id="oats")
+                action = ActionProposal(
+                    id=UUID("873b6476-8aee-4881-89ea-f7db86f65569"), product_id="oats",
+                    kind="create_order", status="processing", is_demo=False,
+                    title="Учебный заказ", description="Подтверждён",
+                )
                 assert (await client.confirmed_order(action)).simulated
                 assert len(catalogue.orders) == 1
     asyncio.run(run())

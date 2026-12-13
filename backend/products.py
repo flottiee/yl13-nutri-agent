@@ -3,36 +3,55 @@ import asyncio
 import logging
 import re
 from typing import Annotated, Literal
+from uuid import UUID
 
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
+
+from .schemas import ActionProposal
 
 logger = logging.getLogger("uvicorn.error.products")
 ProductID = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_-]{1,48}$")]
 
 
-class Result(BaseModel):
+class CataloguePayload(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
 
 
-class Product(Result):
+class SearchArgs(CataloguePayload):
+    query: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+
+
+class ProductArgs(CataloguePayload):
+    product_id: ProductID
+
+
+class NutritionArgs(ProductArgs):
+    grams: int = Field(ge=1, le=2000)
+
+
+class OrderArgs(ProductArgs):
+    action_id: UUID
+
+
+class Product(CataloguePayload):
     product_id: ProductID
     name: Annotated[str, StringConstraints(min_length=1, max_length=80, pattern=r"^[\w ()-]+$")]
 
 
-class Products(Result):
+class Products(CataloguePayload):
     products: list[Product] = Field(max_length=20)
 
 
-class Nutrition(Result):
+class Nutrition(CataloguePayload):
     kcal: float = Field(ge=0, le=20000)
     protein_g: float = Field(ge=0, le=2000)
     fat_g: float = Field(ge=0, le=2000)
     carbs_g: float = Field(ge=0, le=2000)
 
 
-class Receipt(Result):
+class Receipt(CataloguePayload):
     simulated: Literal[True]
     order_id: ProductID
 
@@ -46,6 +65,13 @@ class Receipt(Result):
 
 class ProductError(Exception):
     pass
+
+
+READ_TOOLS = {
+    "search_products": (SearchArgs, Products),
+    "get_product": (ProductArgs, Product),
+    "calculate_nutrition": (NutritionArgs, Nutrition),
+}
 
 
 class ProductClient:
@@ -74,13 +100,27 @@ class ProductClient:
             raise ProductError("Каталог не ответил или вернул неподходящие данные.") from None
 
     async def read(self, name, arguments):
-        schemas = {"search_products": Products, "get_product": Product, "calculate_nutrition": Nutrition}
-        return await self._call(name, arguments, schemas[name])
+        if not isinstance(name, str) or name not in READ_TOOLS:
+            raise ProductError("Инструмент каталога недоступен для чтения.")
+        args_schema, result_schema = READ_TOOLS[name]
+        try:
+            args = args_schema.model_validate(arguments).model_dump()
+        except ValidationError:
+            raise ProductError("Недопустимые параметры запроса к каталогу.") from None
+        result = await self._call(name, args, result_schema)
+        if isinstance(result, Product) and result.product_id != args["product_id"]:
+            raise ProductError("Каталог вернул другой продукт.")
+        return result
 
-    async def confirmed_order(self, action):
-        return await self._call("create_order", {
-            "action_id": str(action.id), "product_id": action.product_id, "simulate": True,
-        }, Receipt)
+    async def confirmed_order(self, action: ActionProposal):
+        # Only the decision endpoint passes an action just claimed by its owner.
+        if action.kind != "create_order" or action.status != "processing" or action.is_demo:
+            raise ProductError("Учебный заказ не подтверждён.")
+        try:
+            args = OrderArgs(product_id=action.product_id, action_id=action.id)
+        except ValidationError:
+            raise ProductError("Недопустимые параметры учебного заказа.") from None
+        return await self._call("create_order", {**args.model_dump(mode="json"), "simulate": True}, Receipt)
 
 
 def catalogue_query(query):

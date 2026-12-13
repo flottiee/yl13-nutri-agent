@@ -17,21 +17,21 @@ class IncompleteResponseError(ValueError):
         super().__init__(f"Незавершённый ответ: {finish_reason}")
 
 
-def checked_message(response, *, allow_tools=False):
+def checked_message(response):
     choices = read_field(response, "choices")
     if not choices:
         raise ValueError("API не вернул choices")
     choice = choices[0]
     message = read_field(choice, "message")
     reason = read_field(choice, "finish_reason")
-    if reason not in ({"stop", "tool_calls"} if allow_tools else {"stop"}):
+    if reason != "stop":
         raise IncompleteResponseError(reason)
+    if read_field(message, "role") != "assistant":
+        raise ValueError("Ожидается ответ ассистента")
     if read_field(message, "refusal"):
         raise ValueError("Модель отказалась отвечать")
-    calls = read_field(message, "tool_calls") or []
-    if calls:
-        if not allow_tools or reason != "tool_calls":
-            raise ValueError("Несогласованный ответ с tool_calls")
-    elif not read_field(message, "content") or reason != "stop":
+    if read_field(message, "tool_calls") or read_field(message, "function_call") is not None:
+        raise ValueError("Вызовы инструментов запрещены")
+    if not read_field(message, "content"):
         raise ValueError("В ответе нет завершённого текста")
     return message

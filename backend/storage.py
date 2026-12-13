@@ -188,17 +188,12 @@ class DialogStore:
         )
         return [MemoryItem.model_validate_json(payload) for payload, in rows]
 
-    def recent(self, dialog_id):
+    def recent(self, dialog_id) -> list[MessageExchange]:
         rows = self.connection.execute(
             "SELECT payload FROM exchanges WHERE dialog_id=(SELECT id FROM dialogs WHERE id=? AND user_id=?) ORDER BY rowid DESC LIMIT 3",
             (str(dialog_id), self.user_id),
         )
-        history = []
-        for payload, in reversed(rows.fetchall()):
-            exchange = MessageExchange.model_validate_json(payload)
-            for message in (exchange.user_message, exchange.assistant_message):
-                history.append({"role": message.role, "content": message.content[:1500]})
-        return history
+        return [MessageExchange.model_validate_json(payload) for payload, in reversed(rows.fetchall())]
 
     def decide(self, dialog_id, action_id, confirm):
         """Claim exactly once. Commit before contacting the remote order service."""
