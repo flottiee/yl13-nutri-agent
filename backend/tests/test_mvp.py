@@ -18,7 +18,7 @@ from rag.agent import TrainerNutritionistAgent
 
 
 class Index:
-    def search(self, query, mode, topic, k):
+    def search(self, query, mode, topic, k, **options):
         return [dict(id=topic, score=1, lexical=1, topic=topic, source="Сборник",
                      pages="4" if topic == "training" else "-", page=4 if topic == "training" else None,
                      text="Упражнения дома." if topic == "training" else "Завтрак и обед.")]
@@ -58,11 +58,13 @@ def test_handoff_citations_and_limits(team):
     calls = team.trainer.llm.complete.call_args_list
     assert len(calls) == 2
     handoff = json.loads(calls[1].args[0][1]["content"])
-    assert "по вторникам" in handoff["training_plan"]
+    assert handoff["handoff"] == {
+        "from_agent": "trainer", "basis": "live", "training_plan": "Занятия дома по вторникам.",
+    }
     assert handoff["fragments"] == ["Завтрак и обед."]
     team.max_steps = 1
     assert not team.respond("Рацион и тренировки")["allowed"]
-    assert len(calls) == 2
+    assert team.trainer.llm.complete.call_count == 2
 
 
 def test_combined_request_with_meal_keyword(team):
@@ -70,7 +72,7 @@ def test_combined_request_with_meal_keyword(team):
     assert result["allowed"]
     calls = team.trainer.llm.complete.call_args_list
     assert len(calls) == 2
-    assert "по вторникам" in json.loads(calls[1].args[0][1]["content"])["training_plan"]
+    assert "по вторникам" in json.loads(calls[1].args[0][1]["content"])["handoff"]["training_plan"]
 
 
 def test_deadline_prevents_second_model_call(team, monkeypatch):
@@ -248,11 +250,15 @@ def test_real_index_and_provider_protocol(monkeypatch, tmp_path, caplog):
         answer = message(client, path, "План тренировок и рацион на неделю")
         assert "Завтрак" in answer["content"] and len(requests) == 2
         assert all(json.loads(messages[1]["content"])["fragments"] for messages in requests)
-        assert "вторник" in json.loads(requests[1][1]["content"])["training_plan"]
+        assert "вторник" in json.loads(requests[1][1]["content"])["handoff"]["training_plan"]
         assert answer["sources"]
         for source in answer["sources"]:
             assert client.head(source["url"].split("#")[0]).status_code == 200
-        assert "tokens input=40 output=10" in caplog.text
+        usage = [json.loads(record.message) for record in caplog.records
+                 if '"event": "llm_usage"' in record.message]
+        assert [(entry["agent"], entry["input_tokens"], entry["output_tokens"])
+                for entry in usage] == [("trainer", 40, 10), ("nutri", 40, 10)]
+        assert usage[0]["request_id"] == usage[1]["request_id"]
         assert "План тренировок и рацион" not in caplog.text
         assert "fixture-only" not in caplog.text
 
@@ -323,7 +329,7 @@ def test_old_edit_cannot_overwrite_newer_confirmation(team):
         assert client.get(path + "/memory").json()[0]["content"] == "Занимаюсь вечером"
 
 
-def test_persona_keeps_chat_within_single_agent(team):
+def test_persona_keeps_primary_for_single_domain_request(team):
     with signed_client(main.create_app()) as client:
         trainer = client.post("/api/dialogs", json={"persona": "trainer"}).json()
         # Запрос про питание в чате тренера обслуживает тренерский агент,

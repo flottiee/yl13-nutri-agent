@@ -100,7 +100,7 @@ dialog_id в пути. Чужие ресурсы возвращают 404. Пе�
 | `DELETE /api/dialogs/{dialog_id}/memory/{memory_id}` | — | `202`, предложение удаления, для демозаписи — `204` |
 | `GET /api/dialogs/{dialog_id}/actions` | — | `200`, `ActionProposal[]` |
 | `PUT /api/dialogs/{dialog_id}/actions/{action_id}/decision` | `{"decision":"confirm"}` или `{"decision":"reject"}` | `200`, обновлённый `ActionProposal` |
-| `POST /api/chat` | `{"message":"..."}` | `200`, `{answer, allowed, sources}` |
+| `POST /api/chat` | `{"message":"..."}` | `200`, `{answer, allowed, sources, agents?}` |
 
 Идентификаторы — UUID, даты — ISO 8601 в UTC. Списки возвращаются целиком,
 пустой список — `[]`. Текстовые поля обрезаются по краям. Максимальная длина
@@ -129,6 +129,11 @@ dialog_id в пути. Чужие ресурсы возвращают 404. Пе�
 
 Агент учитывает до трёх последних пар реплик и до 20 последних подтверждённых фактов аккаунта.
 `POST /api/chat` работает без диалога и без сохранения истории.
+Необязательное `agents` в ответе чата и в `assistant_message` содержит
+реально вызванных специалистов (`trainer`, `nutri`) в порядке выполнения.
+Старые сообщения и ответы без вызова специалиста возвращаются без этого поля.
+При отказе одного участника совместного сценария `allowed=false` и
+`content` или `answer` объясняет, почему консультация не завершена.
 
 Пример элемента `assistant_message.sources`.
 

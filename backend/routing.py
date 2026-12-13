@@ -1,0 +1,84 @@
+"""Select consultation roles from the request and its own dialog."""
+
+import re
+from dataclasses import dataclass
+
+from rag.agent import detect_modes, detect_topic
+
+from .schemas import AgentName, PersonaName
+
+
+TRAINING = re.compile(
+    r"\b(?:тренир|тренинг|упражнен|нагрузк|восстановлен|разминк|растяжк|"
+    r"кардио|бег|воркаут|присед|подтягиван|отжиман|силов|заняти|"
+    r"физическ\w*\s+активност)"
+)
+NUTRITION = re.compile(
+    r"\b(?:питан|пита[тьй]|рацион|меню|кбжу|калори|ккал|диет|белк|углевод|"
+    r"жир[ыо]|при[её]м\w*\s+пищ|продукт|завтрак|обед|ужин|перекус|ед[ыуеа]|порци|"
+    r"съест|поест|что\s+есть\b)"
+)
+TASK_BOUNDARY = re.compile(r"[.!?;,:\n]+|\b(?:и|а также|затем|плюс|а потом|вместе с)\b")
+CONTEXT_CLAUSE = re.compile(r"^\s*(?:после|перед|во время|на фоне|с уч[её]том)\b")
+REVISION = re.compile(
+    r"\b(?:измени|сократи|замени|скорректируй|обнови|добавь|убери|увеличь|поменяй|"
+    r"снизь|повысь|перенеси|пересчитай|уменьши|вместо|теперь|новая цель|цель изменилась)\b"
+)
+NARROW = re.compile(r"\bтолько\s+(?:(?:мой|план)\s+)*(?:рацион|питани|меню|кбжу|тренир|упражнен|нагрузк)")
+
+
+@dataclass(frozen=True)
+class Route:
+    agents: tuple[AgentName, ...]
+    search_query: str
+
+
+def requested_agents(query: str) -> tuple[AgentName, ...]:
+    # Separate coordinated asks. A reference such as «белок после тренировок»
+    # belongs to one domain unless there is a second task.
+    agents: list[AgentName] = []
+    for clause in TASK_BOUNDARY.split(query):
+        if CONTEXT_CLAUSE.match(clause):
+            continue
+        training = TRAINING.search(clause)
+        nutrition = NUTRITION.search(clause)
+        if nutrition and (not training or nutrition.start() < training.start()):
+            agents.append("nutri")
+        elif training:
+            agents.append("trainer")
+    if agents:
+        return tuple(dict.fromkeys(agents))
+    if detect_modes(query):
+        return ("trainer",)
+    topic = detect_topic(query)
+    if topic:
+        return ("nutri",) if topic == "nutrition" else ("trainer",)
+    return ()
+
+
+def route_request(query: str, previous: Route) -> Route:
+    search = query.lower()
+    agents = requested_agents(search)
+    if previous.agents and REVISION.search(search) and not NARROW.search(search):
+        if len(previous.agents) == 2 or not agents:
+            agents = agents if len(agents) == 2 else previous.agents
+            search += " " + previous.search_query[:1500]
+    return Route(agents, search)
+
+
+def select_route(query: str, persona: PersonaName | None, history: list[dict]) -> Route:
+    previous = Route((), "")
+    if REVISION.search(query.lower()):
+        for item in history:
+            if item["role"] == "user":
+                candidate = route_request(item["content"], previous)
+                if candidate.agents:
+                    previous = candidate
+    route = route_request(query, previous)
+    agents = route.agents
+    if persona in ("trainer", "nutri"):
+        if len(agents) == 2:
+            agents = (persona, "nutri" if persona == "trainer" else "trainer")
+        else:
+            agents = (persona,)
+    return Route(agents, route.search_query)

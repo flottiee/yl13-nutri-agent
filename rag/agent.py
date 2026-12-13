@@ -292,18 +292,22 @@ class OpenAIChatClient(LLMClient):
         self.model = model
 
     def complete(self, messages, **kwargs):
+        options = {"timeout": kwargs["timeout"]} if "timeout" in kwargs else {}
         response = self.client.chat.completions.create(
             model=self.model, messages=messages,
             max_tokens=800,
             temperature=kwargs.get("temperature", 0.3),
+            **options,
         )
 
-        usage = response.usage
+        self.report_usage(response.usage)
+        return self.response_text(response)
+
+    def report_usage(self, usage):
         logging.getLogger("uvicorn.error.llm").info(
             "LLM tokens input=%s output=%s",
             usage.prompt_tokens if usage else None, usage.completion_tokens if usage else None,
         )
-        return self.response_text(response)
 
     def response_text(self, response):
         return response.choices[0].message.content or ""
@@ -324,19 +328,19 @@ class TrainerNutritionistAgent:
         topic = detect_topic(query)
         return {"allowed": allowed, "flags": flags, "modes": modes, "topic": topic}
 
-    def retrieve(self, query, modes, topic):
+    def retrieve(self, query, modes, topic, **search_options):
         if modes:
             merged = {}
             for mode in modes:
                 for item in self.retriever.search(query, mode=mode, topic=topic,
-                                                  k=self.k):
+                                                  k=self.k, **search_options):
                     current = merged.get(item["id"])
                     if current is None or item["score"] > current["score"]:
                         merged[item["id"]] = item
             results = sorted(merged.values(),
                              key=lambda item: item["score"], reverse=True)
         else:
-            results = self.retriever.search(query, mode=None, topic=topic, k=self.k)
+            results = self.retriever.search(query, mode=None, topic=topic, k=self.k, **search_options)
         return results[:self.k]
 
     def _ask_llm(self, query, chunks, info, calculation=None):

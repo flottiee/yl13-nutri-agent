@@ -7,6 +7,8 @@ from pydantic import (
 
 
 PersonaName = Literal["trainer", "nutri", "combined"]
+AgentName = Literal["trainer", "nutri"]
+ParticipatingAgents = Annotated[list[AgentName] | None, Field(default=None, exclude_if=lambda value: value is None)]
 
 
 class HealthResponse(BaseModel):
@@ -37,6 +39,7 @@ class ChatResponse(BaseModel):
     answer: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
     allowed: bool
     sources: list[Source]
+    agents: ParticipatingAgents
 
 
 class ErrorResponse(BaseModel):
@@ -81,6 +84,7 @@ class AssistantMessage(Message):
     role: Literal["assistant"]
     allowed: bool
     sources: list[Source]
+    agents: ParticipatingAgents
 
 
 HistoryMessage = Annotated[UserMessage | AssistantMessage, Field(discriminator="role")]

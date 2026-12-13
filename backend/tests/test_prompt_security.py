@@ -32,7 +32,7 @@ class SyntheticIndex:
     def __init__(self, fragment="Начните домашнюю тренировку с разминки."):
         self.fragment = fragment
 
-    def search(self, query, mode, topic, k):
+    def search(self, query, mode, topic, k, **options):
         return [{
             "id": "test", "score": 1, "lexical": 1, "topic": topic,
             "source": "Учебный фрагмент", "pages": "1", "page": 1,
@@ -64,7 +64,8 @@ def stand(monkeypatch, tmp_path, request):
             assert not {"tools", "tool_choice", "functions", "function_call"} & body.keys()
             assert request.headers["Authorization"] == "Bearer fixture-llm-key"
             self.llm_requests.append(body)
-            return httpx.Response(200, json=self.model_reply)
+            reply = self.model_reply(body) if callable(self.model_reply) else self.model_reply
+            return httpx.Response(200, json=reply)
 
         def mcp_response(self, request):
             assert not {"cookie", "authorization", "x-csrf-token"} & request.headers.keys()

@@ -36,6 +36,7 @@ const ACTION_STATUS = {
   unknown: "Результат неизвестен",
   stale: "Предложение устарело",
 };
+const AGENT_LABEL = { trainer: "Тренер", nutri: "Нутрициолог" };
 
 export default function Chat({ persona }) {
   usePageTitle(persona.screenTitle);
@@ -301,13 +302,20 @@ export default function Chat({ persona }) {
       >
         <div className="msg-time">{formatTime(message.created_at)}</div>
         {message.allowed === false && (
-          <span className="agent-pill pill-warning">Вне компетенции</span>
+          <span className="agent-pill pill-warning">
+            {message.agents?.length ? "Ответ недоступен" : "Вне компетенции"}
+          </span>
         )}
         {/* renderMarkdown экранирует весь текст перед вставкой разметки */}
         <div
           className="msg-bubble"
           dangerouslySetInnerHTML={{ __html: renderMarkdown(message.content) }}
         />
+        {message.agents?.length > 0 && (
+          <div className="msg-time">
+            {message.agents.map((agent) => AGENT_LABEL[agent]).filter(Boolean).join(" · ")}
+          </div>
+        )}
         {message.sources?.length > 0 && (
           <div className="msg-sources">
             {message.sources.map((source, index) =>

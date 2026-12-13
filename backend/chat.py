@@ -1,9 +1,11 @@
 import asyncio
+import json
 import logging
 from contextvars import ContextVar
 from datetime import UTC, datetime, time, timedelta
 from math import ceil
 from time import monotonic
+from uuid import uuid4
 
 from fastapi import HTTPException, Request
 from openai import APIError, APITimeoutError
@@ -12,13 +14,28 @@ from .schemas import ChatResponse, ErrorResponse
 from .storage import reserve_live_chat
 
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("uvicorn.error.chat")
 chat_deadline: ContextVar[float] = ContextVar("chat_deadline", default=float("inf"))
+chat_id: ContextVar[str | None] = ContextVar("chat_id", default=None)
+chat_agent: ContextVar[str | None] = ContextVar("chat_agent", default=None)
 
 
 def check_chat_deadline() -> None:
-    if monotonic() >= chat_deadline.get():
+    remaining_chat_time()
+
+
+def remaining_chat_time() -> float:
+    remaining = chat_deadline.get() - monotonic()
+    if remaining <= 0:
         raise TimeoutError
+    return remaining
+
+
+def chat_event(event: str, *, level=logging.INFO, **fields) -> None:
+    logger.log(level, "%s", json.dumps({
+        "event": event, "request_id": chat_id.get(), "agent": chat_agent.get(), **fields,
+    }))
+
 
 CHAT_ERRORS = {
     429: {"model": ErrorResponse, "description": "Исчерпан лимит запросов"},
@@ -53,23 +70,26 @@ async def run_chat(request: Request, message: str, **context) -> ChatResponse:
                 headers={"Retry-After": str(ceil((reset - now).total_seconds()))},
             )
 
-    token = chat_deadline.set(monotonic() + state.chat_timeout)
+    started = monotonic()
+    trace = chat_id.set(uuid4().hex)
+    deadline = chat_deadline.set(started + state.chat_timeout)
     try:
         task = asyncio.create_task(asyncio.to_thread(state.agent.respond, message, **context))
-    finally:
-        chat_deadline.reset(token)
-    # Retrieve late failures even if the request times out or is cancelled.
-    task.add_done_callback(retrieve_task_error)
-    state.chat_task = task
-    try:
-        result = await asyncio.wait_for(asyncio.shield(task), state.chat_timeout)
+        # Retrieve late failures even if the request times out or is cancelled.
+        task.add_done_callback(retrieve_task_error)
+        state.chat_task = task
+        result = await asyncio.wait_for(asyncio.shield(task), remaining_chat_time())
+        check_chat_deadline()
         return ChatResponse.model_validate(result)
     except (TimeoutError, APITimeoutError):
-        logger.warning("Chat request timed out")
+        chat_event("chat_timeout", level=logging.WARNING, duration_ms=round((monotonic() - started) * 1000))
         raise HTTPException(504, "Агент не успел ответить") from None
     except (APIError, ProviderResponseError) as error:
-        logger.warning("LLM request failed: %s", type(error).__name__)
+        chat_event("chat_provider_error", level=logging.WARNING, error=type(error).__name__)
         raise HTTPException(502, "Не удалось получить ответ от модели") from None
     except Exception as error:
-        logger.error("Chat request failed: %s", type(error).__name__)
+        chat_event("chat_error", level=logging.ERROR, error=type(error).__name__)
         raise HTTPException(500, "Ошибка при обработке сообщения") from None
+    finally:
+        chat_deadline.reset(deadline)
+        chat_id.reset(trace)

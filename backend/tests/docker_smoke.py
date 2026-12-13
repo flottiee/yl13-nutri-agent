@@ -68,6 +68,9 @@ def main():
                 assert "Офлайн" in reply["content"] and reply["sources"]
                 pdf = client.get(api + reply["sources"][0]["url"], headers={"Range": "bytes=0-4"})
                 assert pdf.content[:5] == b"%PDF-"
+                joint = send("Составь план тренировок дома и рацион на день для здорового взрослого.")
+                assert joint["allowed"] and joint["agents"] == ["trainer", "nutri"]
+                assert joint["content"].count("Офлайн-подборка") == 2 and joint["sources"]
                 send("Запомни: тренируюсь утром")
                 action, = client.get(api + path + "/actions").json()
                 assert client.put(api + path + f"/actions/{action['id']}/decision",
@@ -79,14 +82,15 @@ def main():
                     api = base()
                     assert client.get(api + "/auth/me").json() == account
                     assert client.get(api + path).status_code == 200
-                    assert len(client.get(api + path + "/messages").json()) == 4
+                    history = client.get(api + path + "/messages").json()
+                    assert len(history) == 6 and history[3] == joint
                     item, = client.get(api + path + "/memory").json()
                     assert item["content"] == "тренируюсь утром"
                     action, = client.get(api + path + "/actions").json()
                     assert action["status"] == "confirmed"
                 assert client.post(api + "/auth/logout").status_code == 204
                 assert client.get(api + "/auth/me").status_code == 401
-                print("Public Compose: assets, offline chat, PDF, logout and SQLite after restart/recreation OK")
+                print("Public Compose: assets, single/joint offline chat, PDF, logout and SQLite persistence OK")
                 password = secrets.token_hex(24)
                 secret = work / "api_password"
                 secret.write_text(password)

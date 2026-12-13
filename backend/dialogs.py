@@ -140,6 +140,7 @@ async def send_message(
         created_at=datetime.now(UTC),
         allowed=result.allowed,
         sources=result.sources,
+        agents=result.agents,
     )
     exchange = MessageExchange(user_message=user_message, assistant_message=assistant_message,
                                pending_action_id=proposal.id if proposal else None)

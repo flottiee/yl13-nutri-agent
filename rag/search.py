@@ -47,6 +47,9 @@ CLINICAL_MARKERS = (
     "лечебн", "диет", "заболеван", "беременн", "детск", "ожирени",
     "патолог", "терапевт", "больн", "пациент",
 )
+CLINICAL_GUIDANCE = re.compile(
+    r"\b(?:пациент|лечебн|стационар|парентерал|зондов|передозиров|медикамент)"
+)
 
 
 def tokenize(text: str) -> list:
@@ -159,12 +162,14 @@ class Retriever:
     def search(self, query: str, mode=None, topic=None, audience="general",
                k: int = 6, w_dense: float = 0.6, w_lex: float = 0.4,
                safe_only: bool = True, mode_boost: float = 0.15,
-               topic_boost: float = 0.08) -> list:
+               topic_boost: float = 0.08, *, eligible_topics=None, exclude_clinical=False) -> list:
         """Найти k наиболее релевантных чанков.
 
         mode:     "home" | "gym" | "outdoor" | "cardio" | список | None.
         topic:    "training" | "nutrition" | "recovery" | None.
         audience: "general" (только здоровые) | строка | набор | None (без фильтра).
+        eligible_topics: допустимые темы для выборки специализированного агента.
+        exclude_clinical: отсеять фрагменты с маркерами клинических назначений.
         """
         q_vec = self.encoder.encode_query(query)
         dense = [max(0.0, _dot(q_vec, vec)) for vec in self.embeddings]
@@ -190,6 +195,11 @@ class Retriever:
         for i, chunk in enumerate(self.chunks):
             if allowed is not None and chunk.get("audience") not in allowed:
                 continue
+            if eligible_topics is not None and chunk.get("topic") not in eligible_topics:
+                continue
+            section = chunk.get("meta", {}).get("section") or ""
+            if exclude_clinical and CLINICAL_GUIDANCE.search((section + " " + self.texts[i]).lower()):
+                continue
             score = w_dense * dense[i] + w_lex * lex_norm[i]
             if activities and chunk.get("activity") in activities:
                 score += mode_boost
@@ -197,7 +207,6 @@ class Retriever:
                 score += topic_boost
             score += 0.03 * (chunk.get("meta", {}).get("priority") or 0)
             if safe_only and topic in (None, "nutrition"):
-                section = chunk.get("meta", {}).get("section") or ""
                 haystack = (section + " " + chunk.get("text", "")[:300]).lower()
                 if any(marker in haystack for marker in CLINICAL_MARKERS):
                     score -= 0.10

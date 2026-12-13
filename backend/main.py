@@ -2,7 +2,9 @@ import asyncio
 import logging
 import sqlite3
 from contextlib import asynccontextmanager, closing, suppress
+from math import isfinite
 from pathlib import Path
+from time import monotonic
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
@@ -15,7 +17,7 @@ from rag.agent import OpenAIChatClient
 from .access import Access
 from .agents import FACT, ORDER, PDF_DIR, build_agent
 from .auth import router as auth_router
-from .chat import CHAT_ERRORS, ProviderResponseError, run_chat
+from .chat import CHAT_ERRORS, ProviderResponseError, chat_event, remaining_chat_time, run_chat
 from .config import load_settings
 from .dialogs import router as dialogs_router
 from .llm_response import checked_message
@@ -26,10 +28,21 @@ from .storage import migrate
 
 class BoundedChatClient(OpenAIChatClient):
     def complete(self, messages, **kwargs):
+        remaining = remaining_chat_time()
+        if isfinite(remaining):
+            kwargs["timeout"] = remaining
+        started = monotonic()
+        chat_event("llm_started")
         try:
             return super().complete(messages, **kwargs)
         except (AttributeError, TypeError, ValueError):
             raise ProviderResponseError() from None
+        finally:
+            chat_event("llm_finished", duration_ms=round((monotonic() - started) * 1000))
+
+    def report_usage(self, usage):
+        chat_event("llm_usage", input_tokens=usage.prompt_tokens if usage else None,
+                   output_tokens=usage.completion_tokens if usage else None)
 
     def response_text(self, response):
         content = checked_message(response).content
