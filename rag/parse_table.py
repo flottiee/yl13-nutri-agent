@@ -44,10 +44,14 @@ def main():
     if not os.path.isfile(PDF_PATH):
         print("Не найден файл:", PDF_PATH)
         return
-    doc = pymupdf.open(PDF_PATH)
-    raw = "\n".join(p.get_text("text") for p in doc)
-    doc.close()
-    lines = [l.strip() for l in raw.split("\n") if l.strip()]
+    with pymupdf.open(PDF_PATH) as doc:
+        page_lines = [
+            (number, line.strip())
+            for number, page in enumerate(doc, start=1)
+            for line in page.get_text("text").split("\n")
+            if line.strip()
+        ]
+    lines = [line for _, line in page_lines]
 
     products, cat, i = [], None, 0
     while i < len(lines):
@@ -62,7 +66,10 @@ def main():
         if not is_number_token(l) and cat:
             if i + 4 <= len(lines) and all(is_number_token(x) for x in lines[i + 1:i + 5]):
                 b, f_, u, e = lines[i + 1:i + 5]
-                products.append({"name": l, "cat": cat, "b": b, "f": f_, "u": u, "e": e})
+                first_page, last_page = page_lines[i][0], page_lines[i + 4][0]
+                pages = str(first_page) if first_page == last_page else f"{first_page}-{last_page}"
+                products.append({"name": l, "cat": cat, "b": b, "f": f_, "u": u, "e": e,
+                                 "pages": pages})
                 i += 5
                 continue
         i += 1
@@ -75,7 +82,7 @@ def main():
             prefix = "[" + TABLE_SOURCE + ", категория: " + p["cat"] + "]"
             rec = {"id": "kaloriinost::" + str(idx),
                    "source": TABLE_SOURCE,
-                   "pages": "-",
+                   "pages": p["pages"],
                    "category": p["cat"],
                    "topic": "nutrition",
                    "audience": "general",

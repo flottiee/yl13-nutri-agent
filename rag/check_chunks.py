@@ -99,6 +99,8 @@ def check_records(expected_prefix, records):
         pages = str(rec["pages"])
         if not PAGES_RE.match(pages):
             problems.append(f"запись #{i}: странные pages={pages!r}")
+        elif expected_prefix == "kaloriinost" and pages == "-":
+            problems.append(f"запись #{i}: нет страницы таблицы калорийности")
 
         source = str(rec["source"])
         if source[:20] not in text:
