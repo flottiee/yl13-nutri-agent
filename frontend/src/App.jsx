@@ -18,6 +18,7 @@ import { PERSONAS } from "./chat/personas.js";
  */
 function RequireAuth({ children }) {
   const { isAuthenticated, loading, error } = useAuth();
+  const { accountReady, accountError, retryAccount } = useApp();
   const location = useLocation();
 
   if (loading) return <p role="status">Проверяем сессию…</p>;
@@ -25,6 +26,15 @@ function RequireAuth({ children }) {
   if (!isAuthenticated) {
     return <Navigate to="/login" state={{ from: location.pathname }} replace />;
   }
+  if (accountError) return (
+    <div className="backend-banner" role="alert">
+      <span>{accountError.message}</span>
+      <button className="btn btn-outline btn-sm" type="button" onClick={retryAccount}>
+        Загрузить данные снова
+      </button>
+    </div>
+  );
+  if (!accountReady) return <p role="status">Загружаем данные аккаунта…</p>;
   return children;
 }
 

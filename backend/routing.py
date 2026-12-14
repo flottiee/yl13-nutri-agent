@@ -5,6 +5,7 @@ from dataclasses import dataclass
 
 from rag.agent import detect_modes, detect_topic
 
+from .personalization import PROGRESS, WEIGHT_GOAL
 from .schemas import AgentName, PersonaName
 
 
@@ -16,7 +17,7 @@ TRAINING = re.compile(
 NUTRITION = re.compile(
     r"\b(?:питан|пита[тьй]|рацион|меню|кбжу|калори|ккал|диет|белк|углевод|"
     r"жир[ыо]|при[её]м\w*\s+пищ|продукт|завтрак|обед|ужин|перекус|ед[ыуеа]|порци|"
-    r"съест|поест|что\s+есть\b)"
+    r"съест|поест|что\s+есть\b|метаболизм|бмр|bmr\b)"
 )
 TASK_BOUNDARY = re.compile(r"[.!?;,:\n]+|\b(?:и|а также|затем|плюс|а потом|вместе с)\b")
 CONTEXT_CLAUSE = re.compile(r"^\s*(?:после|перед|во время|на фоне|с уч[её]том)\b")
@@ -48,6 +49,10 @@ def requested_agents(query: str) -> tuple[AgentName, ...]:
             agents.append("trainer")
     if agents:
         return tuple(dict.fromkeys(agents))
+    if WEIGHT_GOAL.search(query):
+        return ("nutri",)
+    if PROGRESS.search(query):
+        return ("trainer",)
     if detect_modes(query):
         return ("trainer",)
     topic = detect_topic(query)
@@ -81,4 +86,7 @@ def select_route(query: str, persona: PersonaName | None, history: list[dict]) -
             agents = (persona, "nutri" if persona == "trainer" else "trainer")
         else:
             agents = (persona,)
-    return Route(agents, route.search_query)
+    search_query = route.search_query
+    if WEIGHT_GOAL.search(search_query):
+        search_query += " масса тела индекс массы тела"
+    return Route(agents, search_query)

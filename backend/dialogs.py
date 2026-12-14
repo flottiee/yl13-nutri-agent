@@ -5,9 +5,12 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 
+from .account_data import Store as AccountStore
 from .agents import FACT, ORDER, suspicious
 from .chat import CHAT_ERRORS, run_chat
+from .personalization import load_personal_context
 from .products import ProductError, catalogue_query
+from .routing import REVISION
 from .schemas import (
     ActionDecision,
     ActionProposal,
@@ -96,20 +99,30 @@ async def get_dialog(dialog: CurrentDialog) -> Dialog:
     responses={**NOT_FOUND, **CHAT_ERRORS},
 )
 async def send_message(
-    body: ChatRequest, request: Request, dialog: CurrentDialog, store: Store
+    body: ChatRequest, request: Request, dialog: CurrentDialog, store: Store, account: AccountStore
 ) -> MessageExchange:
     user_message = UserMessage(
         id=uuid4(), role="user", content=body.message, created_at=datetime.now(UTC)
     )
     memory = [item.content for item in store.profile(limit=20)]
     history = []
-    for exchange in store.recent(dialog.id):
+    recent = store.recent(dialog.id)
+    recent_queries = ()
+    if REVISION.search(body.message.lower()):
+        recent_queries = tuple(exchange.user_message.content for exchange, _ in recent)
+    personal, revision = load_personal_context(account, body.message, recent_queries)
+    for exchange, saved_revision in recent:
         # Derive catalogue provenance from the original command, including legacy exchanges.
         if dialog.persona != "trainer" and catalogue_query(exchange.user_message.content):
             continue
-        for message in (exchange.user_message, exchange.assistant_message):
+        messages = [exchange.user_message]
+        if saved_revision is None or saved_revision == revision:
+            messages.append(exchange.assistant_message)
+        for message in messages:
             history.append({"role": message.role, "content": message.content[:1500]})
     context = {"memory": memory, "history": history} if memory or history else {}
+    if personal.profile or personal.journal:
+        context["personal"] = personal
     if dialog.persona:
         context["persona"] = dialog.persona
     result = await run_chat(request, body.message, **context)
@@ -144,7 +157,8 @@ async def send_message(
     )
     exchange = MessageExchange(user_message=user_message, assistant_message=assistant_message,
                                pending_action_id=proposal.id if proposal else None)
-    store.append_exchange(dialog.id, exchange, proposal)
+    store.append_exchange(dialog.id, exchange, proposal,
+                          account_revision=revision if "personal" in context else None)
     return exchange
 
 

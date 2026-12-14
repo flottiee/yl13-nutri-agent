@@ -30,6 +30,21 @@ def migrate(connection: sqlite3.Connection):
             CREATE TABLE IF NOT EXISTS profile (
                 id TEXT PRIMARY KEY, owner TEXT NOT NULL, payload TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS account_data (
+                user_id TEXT PRIMARY KEY NOT NULL REFERENCES users(id),
+                profile_payload TEXT,
+                revision INTEGER NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS training_journal (
+                user_id TEXT NOT NULL REFERENCES users(id),
+                id TEXT NOT NULL, date TEXT NOT NULL, payload TEXT NOT NULL,
+                PRIMARY KEY (user_id, id)
+            );
+            CREATE INDEX IF NOT EXISTS training_journal_recent ON training_journal (user_id, date DESC);
+            CREATE TABLE IF NOT EXISTS deleted_journal_entries (
+                user_id TEXT NOT NULL REFERENCES users(id), id TEXT NOT NULL,
+                PRIMARY KEY (user_id, id)
+            );
             CREATE TABLE IF NOT EXISTS dialogs (
                 id TEXT PRIMARY KEY, payload TEXT NOT NULL
             );
@@ -55,6 +70,8 @@ def migrate(connection: sqlite3.Connection):
             if "user_id" not in columns:
                 connection.execute(f"ALTER TABLE {table} ADD COLUMN user_id TEXT REFERENCES users(id)")
             connection.execute(f"CREATE INDEX IF NOT EXISTS {table}_user ON {table}(user_id)")
+        if "account_revision" not in {row[1] for row in connection.execute("PRAGMA table_info(exchanges)")}:
+            connection.execute("ALTER TABLE exchanges ADD COLUMN account_revision INTEGER")
         connection.execute("""
             UPDATE actions SET payload=json_set(payload,'$.status','unknown')
             WHERE dialog_id IN (SELECT id FROM dialogs WHERE user_id IS NOT NULL)
@@ -109,11 +126,13 @@ class DialogStore:
             dialogs = [dialog for dialog in dialogs if (dialog.persona or "combined") == persona]
         return dialogs
 
-    def append_exchange(self, dialog_id: UUID, exchange: MessageExchange, action=None) -> None:
+    def append_exchange(self, dialog_id: UUID, exchange: MessageExchange, action=None,
+                        *, account_revision: int | None = None) -> None:
         with self.connection:
             self.connection.execute(
-                "INSERT INTO exchanges (dialog_id, payload) SELECT id, ? FROM dialogs WHERE id=? AND user_id=?",
-                (exchange.model_dump_json(), str(dialog_id), self.user_id),
+                """INSERT INTO exchanges (dialog_id, payload, account_revision)
+                   SELECT id, ?, ? FROM dialogs WHERE id=? AND user_id=?""",
+                (exchange.model_dump_json(), account_revision, str(dialog_id), self.user_id),
             )
 
             if action:
@@ -188,12 +207,15 @@ class DialogStore:
         )
         return [MemoryItem.model_validate_json(payload) for payload, in rows]
 
-    def recent(self, dialog_id) -> list[MessageExchange]:
+    def recent(self, dialog_id) -> list[tuple[MessageExchange, int | None]]:
         rows = self.connection.execute(
-            "SELECT payload FROM exchanges WHERE dialog_id=(SELECT id FROM dialogs WHERE id=? AND user_id=?) ORDER BY rowid DESC LIMIT 3",
+            """SELECT payload, account_revision FROM exchanges
+               WHERE dialog_id=(SELECT id FROM dialogs WHERE id=? AND user_id=?)
+               ORDER BY rowid DESC LIMIT 3""",
             (str(dialog_id), self.user_id),
         )
-        return [MessageExchange.model_validate_json(payload) for payload, in reversed(rows.fetchall())]
+        return [(MessageExchange.model_validate_json(payload), revision)
+                for payload, revision in reversed(rows.fetchall())]
 
     def decide(self, dialog_id, action_id, confirm):
         """Claim exactly once. Commit before contacting the remote order service."""

@@ -15,12 +15,14 @@ from fastapi.staticfiles import StaticFiles
 from rag.agent import OpenAIChatClient
 
 from .access import Access
+from .account_data import Store as AccountStore, router as account_data_router
 from .agents import FACT, ORDER, PDF_DIR, build_agent
 from .auth import router as auth_router
 from .chat import CHAT_ERRORS, ProviderResponseError, chat_event, remaining_chat_time, run_chat
 from .config import load_settings
 from .dialogs import router as dialogs_router
 from .llm_response import checked_message
+from .personalization import load_personal_context
 from .products import ProductClient
 from .schemas import ChatRequest, ChatResponse, HealthResponse
 from .storage import migrate
@@ -125,8 +127,10 @@ def create_app() -> FastAPI:
         return HealthResponse()
 
     @app.post("/api/chat", tags=["Чат без истории"], responses=CHAT_ERRORS)
-    async def chat(body: ChatRequest, request: Request) -> ChatResponse:
-        result = await run_chat(request, body.message)
+    async def chat(body: ChatRequest, request: Request, store: AccountStore) -> ChatResponse:
+        personal, _ = load_personal_context(store, body.message)
+        context = {"personal": personal} if personal.profile or personal.journal else {}
+        result = await run_chat(request, body.message, **context)
         if result.allowed and (FACT.fullmatch(body.message) or ORDER.fullmatch(body.message)):
             result.answer = "Создайте диалог через /api/dialogs и отправьте сообщение в него для подтверждения."
         return result
@@ -141,6 +145,7 @@ def create_app() -> FastAPI:
         return FileResponse(path, media_type="application/pdf")
 
     app.include_router(dialogs_router)
+    app.include_router(account_data_router)
     web = Path(__file__).resolve().parents[1] / "frontend" / "dist"
     if (web / "index.html").is_file():
         @app.get("/", include_in_schema=False)

@@ -1,7 +1,4 @@
-/** Профиль пользователя. Данные хранятся только в localStorage браузера. */
-import { loadJSON, saveJSON } from "../lib/storage.js";
-
-const KEY = "profile";
+/** Поля профиля и функции отображения. */
 
 export const WEEK_DAYS = [
   "Понедельник",
@@ -22,14 +19,16 @@ export function genderLabel(value) {
   return GENDERS.find((item) => item.value === value)?.label ?? "Не указан";
 }
 
-export function createProfile({ name, gender, height, weight, targetWeight }) {
+export function createProfile() {
   return {
-    name,
-    gender,
+    name: "",
+    gender: null,
     age: null,
-    height: height ? Number(height) : null,
-    weight: weight ? Number(weight) : null,
-    targetWeight: targetWeight ? Number(targetWeight) : null,
+    height: null,
+    weight: null,
+    targetWeight: null,
+    activity: null,
+    medicalRestrictions: "",
     goal: "",
     goalNote: "",
     calories: null,
@@ -53,14 +52,6 @@ export function hasNutrition(profile) {
 /** Есть ли согласованный с тренером план тренировок. */
 export function hasPlan(profile) {
   return Array.isArray(profile.plan) && profile.plan.length > 0;
-}
-
-export function getProfile() {
-  return loadJSON(KEY, createProfile({ name: "" }));
-}
-
-export function saveProfile(profile) {
-  saveJSON(KEY, profile);
 }
 
 /** Граммы макронутриентов из калорий и процентов (4/4/9 ккал на грамм). */

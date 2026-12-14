@@ -1,3 +1,4 @@
+from datetime import date
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -9,6 +10,55 @@ from pydantic import (
 PersonaName = Literal["trainer", "nutri", "combined"]
 AgentName = Literal["trainer", "nutri"]
 ParticipatingAgents = Annotated[list[AgentName] | None, Field(default=None, exclude_if=lambda value: value is None)]
+
+
+ShortText = Annotated[str, StringConstraints(strip_whitespace=True, max_length=80)]
+Note = Annotated[str, StringConstraints(strip_whitespace=True, max_length=200)]
+Percentage = Annotated[float, Field(ge=0, le=100)]
+
+
+class AccountInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class PlanDay(AccountInput):
+    day: Annotated[int, Field(ge=1, le=7)]
+    title: ShortText
+    description: Annotated[str, StringConstraints(strip_whitespace=True, max_length=160)] = ""
+    status: Literal["planned", "done"] = "planned"
+
+
+class UserProfile(AccountInput):
+    name: ShortText = ""
+    gender: Literal["male", "female"] | None = None
+    age: Annotated[int, Field(ge=1, le=120)] | None = None
+    height: Annotated[float, Field(ge=100, le=250)] | None = None
+    weight: Annotated[float, Field(ge=30, le=300)] | None = None
+    targetWeight: Annotated[float, Field(ge=30, le=300)] | None = None
+    activity: Literal["low", "mid", "high"] | None = None
+    medicalRestrictions: Note = ""
+    goal: Annotated[str, StringConstraints(strip_whitespace=True, max_length=300)] = ""
+    goalNote: Note = ""
+    calories: Annotated[float, Field(gt=0)] | None = None
+    proteinPct: Percentage | None = None
+    fatPct: Percentage | None = None
+    carbsPct: Percentage | None = None
+    plan: list[PlanDay] = Field(default_factory=list)
+
+
+class JournalEntry(AccountInput):
+    id: UUID
+    date: date
+    name: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
+    kind: Literal["strength", "cardio"]
+    value: Annotated[float, Field(gt=0)]
+    secondary: Annotated[str, StringConstraints(strip_whitespace=True, max_length=60)] = ""
+    comment: Note = ""
+
+
+class AccountData(AccountInput):
+    profile: UserProfile | None = None
+    journal: list[JournalEntry] = Field(default_factory=list)
 
 
 class HealthResponse(BaseModel):

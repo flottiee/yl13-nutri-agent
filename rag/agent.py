@@ -265,6 +265,8 @@ def _calc_text(calculation):
                 f"У {calculation['carbs_g']} г.")
     if kind == "water":
         return f"Ориентир по воде: ~{calculation['water_ml']} мл в день."
+    if kind == "bmr":
+        return f"Базовый метаболизм (Миффлин–Сан Жеор): {calculation['bmr']} ккал."
     if kind == "protein":
         return f"Ориентир по белку: ~{calculation['protein_g']} г в день."
     if kind == "protein_norm":

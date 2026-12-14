@@ -1,9 +1,4 @@
-/**
- * Экран «Профиль»: параметры, цель, КБЖУ и план недели.
- * Параметры и цель хранятся в localStorage браузера. КБЖУ и план тренировок
- * появляются только после согласования с AI-агентами, поэтому до этого
- * показаны заглушки с переходом в соответствующий чат.
- */
+/** Экран профиля, целей, КБЖУ и плана недели. */
 import { useState } from "react";
 import { Link } from "react-router-dom";
 
@@ -25,6 +20,7 @@ const PLAN_STATUSES = {
   planned: { label: "Запланирована", color: "var(--text-light)" },
   done: { label: "Выполнена", color: "var(--nutri)" },
 };
+const ACTIVITY_LABELS = { low: "Низкий", mid: "Умеренный", high: "Высокий" };
 
 function weightValue(value) {
   return value != null && Number.isFinite(Number(value))
@@ -65,6 +61,8 @@ function ProfileView({ onEdit }) {
     genderLabel(profile.gender),
     profile.age != null ? `${profile.age} лет` : null,
     profile.height != null ? `Рост ${profile.height} см` : null,
+    profile.activity ? `Активность: ${ACTIVITY_LABELS[profile.activity].toLowerCase()}` : null,
+    profile.medicalRestrictions ? "Указаны медицинские ограничения" : null,
   ].filter(Boolean);
 
   return (
@@ -215,8 +213,7 @@ function ProfileView({ onEdit }) {
             <div className="label">Целевое соотношение КБЖУ</div>
             <div className="profile-placeholder">
               <p>
-                Ориентир КБЖУ ещё не согласован. Он появится здесь после
-                обсуждения с AI-нутрициологом.
+                Обсудите ориентир КБЖУ с нутрициологом и сохраните его в профиле.
               </p>
               <Link className="btn btn-outline btn-sm" to="/nutri">
                 <Icon paths={ICONS.nutri} size={14} /> Спросить нутрициолога
@@ -243,11 +240,6 @@ function ProfileView({ onEdit }) {
               План недели
             </h3>
           </div>
-          {planReady ? (
-            <span className="state-note">
-              Данные хранятся локально в браузере
-            </span>
-          ) : null}
         </div>
         {planReady ? (
           profile.plan.map((row, index) => (
@@ -256,8 +248,7 @@ function ProfileView({ onEdit }) {
         ) : (
           <div className="profile-placeholder">
             <p>
-              План тренировок ещё не согласован. Он появится здесь после
-              обсуждения с AI-тренером.
+              Обсудите план с тренером и сохраните его в профиле.
             </p>
             <Link className="btn btn-outline btn-sm" to="/trainer">
               <Icon paths={ICONS.trainer} size={14} /> Спросить тренера
@@ -305,12 +296,11 @@ function PlanRow({ row, isToday }) {
 
 function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
   const { profile } = useApp();
-  const nutritionReady = hasNutrition(profile);
-  const planReady = hasPlan(profile);
-
   const [form, setForm] = useState({
     name: profile.name ?? "",
-    gender: profile.gender ?? "male",
+    gender: profile.gender ?? "",
+    activity: profile.activity ?? "",
+    medicalRestrictions: profile.medicalRestrictions ?? "",
     age: profile.age ?? "",
     height: profile.height ?? "",
     weight: profile.weight ?? "",
@@ -338,17 +328,17 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
     );
   };
 
-  function submit(event) {
-    event.preventDefault();
+  const [saving, setSaving] = useState(false);
 
-    if (!form.name.trim()) {
-      setError("Укажите имя.");
-      return;
-    }
+  async function submit(event) {
+    event.preventDefault();
+    if (saving) return;
 
     const next = {
       name: form.name.trim(),
-      gender: form.gender,
+      gender: form.gender || null,
+      activity: form.activity || null,
+      medicalRestrictions: form.medicalRestrictions.trim(),
       age: form.age === "" ? null : Number(form.age),
       height: form.height === "" ? null : Number(form.height),
       weight: form.weight === "" ? null : Number(form.weight),
@@ -357,50 +347,31 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
       goalNote: form.goalNote.trim(),
     };
 
-    // КБЖУ редактируется только если уже согласован с нутрициологом.
-    if (nutritionReady) {
-      const pcts = [
-        Number(form.proteinPct),
-        Number(form.fatPct),
-        Number(form.carbsPct),
-      ];
-      if (
-        pcts.some((value) => !Number.isFinite(value) || value < 0) ||
-        pcts.reduce((sum, v) => sum + v, 0) !== 100
-      ) {
-        setError(
-          `Сумма процентов Б/Ж/У должна равняться 100 (сейчас: ${pcts.reduce((sum, v) => sum + v, 0)}).`,
-        );
+    const toNumber = (value) => value === "" ? null : Number(value);
+    const pcts = [form.proteinPct, form.fatPct, form.carbsPct].map(toNumber);
+    if (pcts.every((value) => value !== null)) {
+      const total = pcts.reduce((sum, value) => sum + value, 0);
+      if (total !== 100) {
+        setError(`Сумма процентов Б/Ж/У должна равняться 100 (сейчас: ${total}).`);
         return;
       }
-      next.calories = Number(form.calories) || profile.calories;
-      next.proteinPct = pcts[0];
-      next.fatPct = pcts[1];
-      next.carbsPct = pcts[2];
-    } else {
-      next.calories = null;
-      next.proteinPct = null;
-      next.fatPct = null;
-      next.carbsPct = null;
     }
+    [next.proteinPct, next.fatPct, next.carbsPct] = pcts;
+    next.calories = toNumber(form.calories);
+    next.plan = plan
+      .filter((row) => row.title.trim())
+      .map((row) => ({ ...row, day: Number(row.day), title: row.title.trim(),
+        description: row.description.trim() }));
 
-    // План редактируется только если уже согласован с тренером.
-    next.plan = planReady
-      ? plan
-          .filter((row) => row.title)
-          .map((row) => ({
-            day: Number(row.day),
-            title: String(row.title).trim(),
-            description: String(row.description).trim(),
-            status: row.status,
-          }))
-      : (profile.plan ?? []);
-
+    setSaving(true);
+    setError(null);
     try {
-      saveProfile(next);
+      await saveProfile(next);
       onSaved();
     } catch (err) {
       onError(err);
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -411,15 +382,15 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
           <div>
             <h1 className="page-title">Редактирование профиля</h1>
             <p className="page-subtitle">
-              Данные хранятся локально в вашем браузере
+              Параметры сохраняются в аккаунте
             </p>
           </div>
         </div>
 
         <div className="form-row">
           <div className="field">
-            <label className="field-label">Имя</label>
-            <input
+            <label className="field-label" htmlFor="profile-name">Имя</label>
+            <input id="profile-name"
               className="input"
               type="text"
               maxLength={80}
@@ -428,12 +399,13 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
             />
           </div>
           <div className="field">
-            <label className="field-label">Пол</label>
-            <select
+            <label className="field-label" htmlFor="profile-gender">Пол</label>
+            <select id="profile-gender"
               className="select"
               value={form.gender}
               onChange={setField("gender")}
             >
+              <option value="">Не указан</option>
               {GENDERS.map((option) => (
                 <option value={option.value} key={option.value}>
                   {option.label}
@@ -445,8 +417,8 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
         <div style={{ height: 14 }} />
         <div className="form-row">
           <div className="field">
-            <label className="field-label">Возраст, лет</label>
-            <input
+            <label className="field-label" htmlFor="profile-age">Возраст, лет</label>
+            <input id="profile-age"
               className="input"
               type="number"
               min="10"
@@ -456,8 +428,8 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
             />
           </div>
           <div className="field">
-            <label className="field-label">Рост, см</label>
-            <input
+            <label className="field-label" htmlFor="profile-height">Рост, см</label>
+            <input id="profile-height"
               className="input"
               type="number"
               min="100"
@@ -470,8 +442,8 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
         <div style={{ height: 14 }} />
         <div className="form-row">
           <div className="field">
-            <label className="field-label">Текущий вес, кг</label>
-            <input
+            <label className="field-label" htmlFor="profile-weight">Текущий вес, кг</label>
+            <input id="profile-weight"
               className="input"
               type="number"
               step="0.1"
@@ -482,8 +454,8 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
             />
           </div>
           <div className="field">
-            <label className="field-label">Целевой вес, кг</label>
-            <input
+            <label className="field-label" htmlFor="profile-targetWeight">Целевой вес, кг</label>
+            <input id="profile-targetWeight"
               className="input"
               type="number"
               step="0.1"
@@ -496,8 +468,8 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
         </div>
         <div style={{ height: 14 }} />
         <div className="field">
-          <label className="field-label">Главная цель</label>
-          <textarea
+          <label className="field-label" htmlFor="profile-goal">Главная цель</label>
+          <textarea id="profile-goal"
             className="textarea"
             rows={2}
             maxLength={300}
@@ -507,8 +479,8 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
         </div>
         <div style={{ height: 14 }} />
         <div className="field">
-          <label className="field-label">Примечание к цели (срок, темп)</label>
-          <input
+          <label className="field-label" htmlFor="profile-goalNote">Примечание к цели (срок, темп)</label>
+          <input id="profile-goalNote"
             className="input"
             type="text"
             maxLength={200}
@@ -517,163 +489,166 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
           />
         </div>
 
-        {nutritionReady && (
-          <>
-            <div style={{ height: 14 }} />
-            <div className="label">
-              Ориентир КБЖУ (согласован с нутрициологом)
-            </div>
-            <div className="form-row-4">
-              <div className="field">
-                <label className="field-label">Калории, ккал / день</label>
-                <input
-                  className="input"
-                  type="number"
-                  min="800"
-                  max="6000"
-                  value={form.calories}
-                  onChange={setField("calories")}
-                />
-              </div>
-              <div className="field">
-                <label className="field-label">Белки, %</label>
-                <input
-                  className="input"
-                  type="number"
-                  min="5"
-                  max="90"
-                  value={form.proteinPct}
-                  onChange={setField("proteinPct")}
-                />
-              </div>
-              <div className="field">
-                <label className="field-label">Жиры, %</label>
-                <input
-                  className="input"
-                  type="number"
-                  min="5"
-                  max="90"
-                  value={form.fatPct}
-                  onChange={setField("fatPct")}
-                />
-              </div>
-              <div className="field">
-                <label className="field-label">Углеводы, %</label>
-                <input
-                  className="input"
-                  type="number"
-                  min="5"
-                  max="90"
-                  value={form.carbsPct}
-                  onChange={setField("carbsPct")}
-                />
-              </div>
-            </div>
-            <p className="state-note" style={{ marginTop: 6 }}>
-              Сумма процентов белков, жиров и углеводов должна равняться 100.
-            </p>
-          </>
-        )}
-
-        {planReady && (
-          <>
-            <div style={{ height: 14 }} />
-            <div className="label">План недели (согласован с тренером)</div>
-            <div>
-              {plan.map((row, index) => (
-                <div className="plan-editor-row" key={index}>
-                  <select
-                    className="select"
-                    aria-label="День недели"
-                    value={String(row.day)}
-                    onChange={(event) =>
-                      setPlanRow(index, "day", event.target.value)
-                    }
-                  >
-                    {WEEK_DAYS.map((label, dayIndex) => (
-                      <option value={String(dayIndex + 1)} key={label}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    className="input"
-                    type="text"
-                    maxLength={80}
-                    value={row.title}
-                    placeholder="Upper Body A"
-                    onChange={(event) =>
-                      setPlanRow(index, "title", event.target.value)
-                    }
-                  />
-                  <input
-                    className="input"
-                    type="text"
-                    maxLength={160}
-                    value={row.description}
-                    placeholder="Упражнения и примечания"
-                    onChange={(event) =>
-                      setPlanRow(index, "description", event.target.value)
-                    }
-                  />
-                  <select
-                    className="select"
-                    aria-label="Статус"
-                    value={row.status}
-                    onChange={(event) =>
-                      setPlanRow(index, "status", event.target.value)
-                    }
-                  >
-                    {Object.entries(PLAN_STATUSES).map(([value, meta]) => (
-                      <option value={value} key={value}>
-                        {meta.label}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    className="btn-icon danger"
-                    type="button"
-                    title="Убрать день"
-                    aria-label="Убрать день из плана"
-                    onClick={() =>
-                      setPlan((rows) => rows.filter((_, i) => i !== index))
-                    }
-                  >
-                    <Icon paths={ICONS.cross} />
-                  </button>
-                </div>
+        <div className="form-row" style={{ marginTop: 14 }}>
+          <div className="field">
+            <label className="field-label" htmlFor="profile-activity">Уровень активности</label>
+            <select id="profile-activity" className="select" value={form.activity} onChange={setField("activity")}>
+              <option value="">Не указан</option>
+              {Object.entries(ACTIVITY_LABELS).map(([value, label]) => (
+                <option key={value} value={value}>{label}</option>
               ))}
-            </div>
-            <div style={{ marginTop: 10 }}>
-              <button
-                className="btn btn-outline btn-sm"
-                type="button"
-                onClick={() =>
-                  setPlan((rows) => [
-                    ...rows,
-                    { day: 1, title: "", description: "", status: "planned" },
-                  ])
+            </select>
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="profile-restrictions">Медицинские ограничения</label>
+            <input id="profile-restrictions" className="input" type="text" maxLength={200}
+              placeholder="Заполните при наличии" value={form.medicalRestrictions}
+              onChange={setField("medicalRestrictions")} />
+          </div>
+        </div>
+
+        <div style={{ height: 14 }} />
+        <div className="label">
+          Сохранённый ориентир КБЖУ
+        </div>
+        <div className="form-row-4">
+          <div className="field">
+            <label className="field-label" htmlFor="profile-calories">Калории, ккал / день</label>
+            <input id="profile-calories"
+              className="input"
+              type="number"
+              min="800"
+              max="6000"
+              value={form.calories}
+              onChange={setField("calories")}
+            />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="profile-proteinPct">Белки, %</label>
+            <input id="profile-proteinPct"
+              className="input"
+              type="number"
+              min="5"
+              max="90"
+              value={form.proteinPct}
+              onChange={setField("proteinPct")}
+            />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="profile-fatPct">Жиры, %</label>
+            <input id="profile-fatPct"
+              className="input"
+              type="number"
+              min="5"
+              max="90"
+              value={form.fatPct}
+              onChange={setField("fatPct")}
+            />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="profile-carbsPct">Углеводы, %</label>
+            <input id="profile-carbsPct"
+              className="input"
+              type="number"
+              min="5"
+              max="90"
+              value={form.carbsPct}
+              onChange={setField("carbsPct")}
+            />
+          </div>
+        </div>
+        <p className="state-note" style={{ marginTop: 6 }}>
+          Сумма процентов белков, жиров и углеводов должна равняться 100.
+        </p>
+
+        <div style={{ height: 14 }} />
+        <div className="label">Сохранённый план недели</div>
+        <div>
+          {plan.map((row, index) => (
+            <div className="plan-editor-row" key={index}>
+              <select
+                className="select"
+                aria-label="День недели"
+                value={String(row.day)}
+                onChange={(event) =>
+                  setPlanRow(index, "day", event.target.value)
                 }
               >
-                + Добавить день
+                {WEEK_DAYS.map((label, dayIndex) => (
+                  <option value={String(dayIndex + 1)} key={label}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <input
+                className="input"
+                type="text"
+                maxLength={80}
+                value={row.title}
+                placeholder="Upper Body A"
+                onChange={(event) =>
+                  setPlanRow(index, "title", event.target.value)
+                }
+              />
+              <input
+                className="input"
+                type="text"
+                maxLength={160}
+                value={row.description}
+                placeholder="Упражнения и примечания"
+                onChange={(event) =>
+                  setPlanRow(index, "description", event.target.value)
+                }
+              />
+              <select
+                className="select"
+                aria-label="Статус"
+                value={row.status}
+                onChange={(event) =>
+                  setPlanRow(index, "status", event.target.value)
+                }
+              >
+                {Object.entries(PLAN_STATUSES).map(([value, meta]) => (
+                  <option value={value} key={value}>
+                    {meta.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                className="btn-icon danger"
+                type="button"
+                title="Убрать день"
+                aria-label="Убрать день из плана"
+                onClick={() =>
+                  setPlan((rows) => rows.filter((_, i) => i !== index))
+                }
+              >
+                <Icon paths={ICONS.cross} />
               </button>
             </div>
-          </>
-        )}
-
-        {!nutritionReady && !planReady && (
-          <p className="state-note" style={{ marginTop: 14 }}>
-            КБЖУ и план тренировок появятся здесь после согласования с
-            AI-нутрициологом и AI-тренером.
-          </p>
-        )}
+          ))}
+        </div>
+        <div style={{ marginTop: 10 }}>
+          <button
+            className="btn btn-outline btn-sm"
+            type="button"
+            onClick={() =>
+              setPlan((rows) => [
+                ...rows,
+                { day: 1, title: "", description: "", status: "planned" },
+              ])
+            }
+          >
+            + Добавить день
+          </button>
+        </div>
 
         {error && <div className="field-error">{error}</div>}
         <div className="form-actions">
           <button className="btn btn-outline" type="button" onClick={onCancel}>
             Отмена
           </button>
-          <button className="btn btn-primary" type="submit">
+          <button className="btn btn-primary" type="submit" disabled={saving}>
             Сохранить
           </button>
         </div>

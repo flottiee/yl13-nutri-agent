@@ -13,12 +13,15 @@ import {
 
 import { api } from "./api.js";
 import { useAuth } from "./auth/AuthContext.jsx";
-import { getProfile, saveProfile } from "./store/profile.js";
+import { loadJSON, saveJSON } from "./lib/storage.js";
+import { createProfile } from "./store/profile.js";
 
 const THEME_KEY = "aura.theme";
 const SIDEBAR_KEY = "aura.sidebar.collapsed";
 
 const AppContext = createContext(null);
+const EMPTY_PROFILE = createProfile();
+const EMPTY_JOURNAL = [];
 
 export function useApp() {
   return useContext(AppContext);
@@ -31,12 +34,40 @@ export function AppProvider({ children }) {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(
     () => localStorage.getItem(SIDEBAR_KEY) === "true",
   );
-  const [profileRevision, setProfileRevision] = useState(0);
+  const [account, setAccount] = useState(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [backend, setBackend] = useState({ checking: true, error: null });
-  const { user } = useAuth();
+  const { user, loading } = useAuth();
+  const owner = user?.id;
+  const active = !loading && owner && account?.owner === owner ? account : null;
 
-  // Перечитать профиль в том же рендере, в котором изменился аккаунт.
-  const profile = useMemo(() => getProfile(), [user?.id, profileRevision]);
+  useEffect(() => {
+    if (!owner || loading) {
+      setAccount(null);
+      return;
+    }
+    let active = true;
+    setAccount(null);
+    async function load() {
+      try {
+        const attempted = loadJSON("accountDataImported", false);
+        const profile = attempted ? null : loadJSON("profile", null);
+        const journal = attempted ? [] : loadJSON("journal", []);
+        const imported = profile || journal.length > 0;
+        const data = imported
+          ? await api.importAccountData({ profile, journal })
+          : await api.accountData();
+        if (active) {
+          if (imported) saveJSON("accountDataImported", true);
+          setAccount({ owner, data });
+        }
+      } catch (error) {
+        if (active) setAccount({ owner, error });
+      }
+    }
+    load();
+    return () => { active = false; };
+  }, [owner, loading, loadAttempt]);
 
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
@@ -58,17 +89,34 @@ export function AppProvider({ children }) {
     });
   }, []);
 
-  const refreshProfile = useCallback(() => {
-    setProfileRevision((current) => current + 1);
+  const retryAccount = useCallback(() => {
+    setLoadAttempt((attempt) => attempt + 1);
   }, []);
 
-  const saveProfileAndRefresh = useCallback(
-    (value) => {
-      saveProfile(value);
-      refreshProfile();
-    },
-    [refreshProfile],
-  );
+  const updateAccount = useCallback((update) => {
+    setAccount((current) => current?.owner === owner && current.data
+      ? { owner, data: update(current.data) } : current);
+  }, [owner]);
+
+  const saveProfile = useCallback(async (value) => {
+    const profile = await api.saveProfile(value);
+    updateAccount((data) => ({ ...data, profile }));
+  }, [updateAccount]);
+
+  const addEntry = useCallback(async (value) => {
+    const entry = await api.addJournalEntry(value);
+    updateAccount((data) => ({
+      ...data,
+      journal: [entry, ...data.journal.filter((item) => item.id !== entry.id)]
+        .sort((a, b) => b.date.localeCompare(a.date)),
+    }));
+    return entry;
+  }, [updateAccount]);
+
+  const removeEntry = useCallback(async (id) => {
+    await api.removeJournalEntry(id);
+    updateAccount((data) => ({ ...data, journal: data.journal.filter((entry) => entry.id !== id) }));
+  }, [updateAccount]);
 
   const checkBackend = useCallback(async () => {
     setBackend({ checking: true, error: null });
@@ -90,8 +138,14 @@ export function AppProvider({ children }) {
       toggleTheme,
       sidebarCollapsed,
       toggleSidebar,
-      profile,
-      saveProfile: saveProfileAndRefresh,
+      profile: active?.data?.profile ?? EMPTY_PROFILE,
+      journal: active?.data?.journal ?? EMPTY_JOURNAL,
+      accountReady: Boolean(active?.data),
+      accountError: active?.error,
+      retryAccount,
+      saveProfile,
+      addEntry,
+      removeEntry,
       backend,
       checkBackend,
     }),
@@ -100,8 +154,11 @@ export function AppProvider({ children }) {
       toggleTheme,
       sidebarCollapsed,
       toggleSidebar,
-      profile,
-      saveProfileAndRefresh,
+      active,
+      retryAccount,
+      saveProfile,
+      addEntry,
+      removeEntry,
       backend,
       checkBackend,
     ],

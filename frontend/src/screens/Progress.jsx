@@ -1,15 +1,13 @@
-/**
- * Экран «Прогресс»: график динамики и журнал записей.
- * Backend не хранит прогресс — данные в localStorage браузера.
- */
+/** Экран «Прогресс»: график динамики и журнал записей. */
 import { useRef, useState } from "react";
 
+import { useApp } from "../AppContext.jsx";
 import { formatDateInput, todayIso } from "../lib/format.js";
 import { usePageTitle } from "../lib/usePageTitle.js";
 import { useToast } from "../ui/Toast.jsx";
 import Modal from "../ui/Modal.jsx";
 import { Icon, ICONS } from "../ui/Icons.jsx";
-import { getEntries, addEntry, removeEntry, uniqueNames } from "../store/journal.js";
+import { uniqueNames } from "../store/journal.js";
 
 const KINDS = {
   strength: { label: "Силовые (кг)", unit: "кг", color: "var(--trainer)", secondaryLabel: "Подходы × повторы, напр. 4 × 8" },
@@ -30,14 +28,14 @@ function scale(series) {
 
 export default function Progress() {
   usePageTitle("Прогресс");
-  const { toastSuccess } = useToast();
+  const { toastSuccess, toastError } = useToast();
+  const { journal: entries, removeEntry } = useApp();
 
-  const [entries, setEntries] = useState(() => getEntries());
   const [kind, setKind] = useState("strength");
   const [exercise, setExercise] = useState(null);
   const [modal, setModal] = useState(null); // { type: "add" } | { type: "remove", entry }
 
-  const refreshEntries = () => setEntries(getEntries());
+  const [deleting, setDeleting] = useState(false);
 
   const names = uniqueNames(entries, kind);
   const currentExercise = names.includes(exercise) ? exercise : (names[0] ?? null);
@@ -51,10 +49,16 @@ export default function Progress() {
     ? `${currentExercise} (${KINDS[kind].unit})`
     : (kind === "strength" ? "Силовые результаты" : "Дистанция пробежек");
 
-  function confirmRemove(entry) {
-    removeEntry(entry.id);
-    setModal(null);
-    refreshEntries();
+  async function confirmRemove(entry) {
+    setDeleting(true);
+    try {
+      await removeEntry(entry.id);
+      setModal(null);
+    } catch (error) {
+      toastError(error);
+    } finally {
+      setDeleting(false);
+    }
   }
 
   // ── График (SVG) ───────────────────────────────────────────
@@ -197,7 +201,6 @@ export default function Progress() {
       <div className="card">
         <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: 10, marginBottom: 12 }}>
           <h3 style={{ fontSize: 16, fontWeight: 600 }}>Журнал подходов и дистанций</h3>
-          <span className="state-note">Данные хранятся локально в браузере</span>
         </div>
         <div className="table-scroll">
           <table className="table-wrap">
@@ -264,7 +267,7 @@ export default function Progress() {
               <button className="btn btn-outline" type="button" onClick={() => setModal(null)}>
                 Отмена
               </button>
-              <button className="btn btn-danger" type="button" onClick={() => confirmRemove(modal.entry)}>
+              <button className="btn btn-danger" type="button" disabled={deleting} onClick={() => confirmRemove(modal.entry)}>
                 Удалить
               </button>
             </div>
@@ -280,7 +283,6 @@ export default function Progress() {
             setModal(null);
             setKind(record.kind);
             setExercise(record.name);
-            refreshEntries();
             toastSuccess("Запись добавлена");
           }}
         />
@@ -292,18 +294,22 @@ export default function Progress() {
 // ── Форма добавления записи ─────────────────────────────────
 
 function AddEntryModal({ defaultKind, onClose, onSaved }) {
+  const { journal, addEntry } = useApp();
   const [kind, setKind] = useState(defaultKind);
   const [error, setError] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const submitted = useRef(null);
   const nameListId = useRef(`exercise-names-${Math.random().toString(36).slice(2, 8)}`);
 
   const meta = KINDS[kind];
-  const names = uniqueNames(getEntries(), kind);
+  const names = uniqueNames(journal, kind);
 
   return (
     <Modal title="Новая запись о тренировке" onClose={onClose}>
       <form
-        onSubmit={(event) => {
+        onSubmit={async (event) => {
           event.preventDefault();
+          if (saving) return;
           const data = new FormData(event.currentTarget);
           const name = String(data.get("name") ?? "").trim();
           const value = Number(data.get("value"));
@@ -317,15 +323,27 @@ function AddEntryModal({ defaultKind, onClose, onSaved }) {
             return;
           }
 
-          const record = addEntry({
+          const entry = {
             name,
             kind,
             value,
             secondary: String(data.get("secondary") ?? "").trim(),
             comment: String(data.get("comment") ?? "").trim(),
             date: String(data.get("date") ?? "") || todayIso(),
-          });
-          onSaved(record);
+          };
+          const fingerprint = JSON.stringify(entry);
+          if (submitted.current?.fingerprint !== fingerprint) {
+            submitted.current = { fingerprint, id: crypto.randomUUID() };
+          }
+          setSaving(true);
+          setError(null);
+          try {
+            onSaved(await addEntry({ ...entry, id: submitted.current.id }));
+          } catch (failure) {
+            setError(failure.message);
+          } finally {
+            setSaving(false);
+          }
         }}
       >
         <div className="form-row">
@@ -395,7 +413,7 @@ function AddEntryModal({ defaultKind, onClose, onSaved }) {
           <button className="btn btn-outline" type="button" onClick={onClose}>
             Отмена
           </button>
-          <button className="btn btn-primary" type="submit">
+          <button className="btn btn-primary" type="submit" disabled={saving}>
             Сохранить
           </button>
         </div>

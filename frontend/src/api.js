@@ -86,6 +86,11 @@ export async function request(
 
 export const api = {
   health: () => request("/api/health", { timeoutMs: 5000 }),
+  accountData: () => request("/api/account-data"),
+  importAccountData: (body) => request("/api/account-data/import", { method: "POST", body }),
+  saveProfile: (body) => request("/api/account-data/profile", { method: "PUT", body }),
+  addJournalEntry: (body) => request("/api/account-data/journal", { method: "PUT", body }),
+  removeJournalEntry: (id) => request(`/api/account-data/journal/${id}`, { method: "DELETE" }),
 
   listDialogs: (persona) =>
     request(
