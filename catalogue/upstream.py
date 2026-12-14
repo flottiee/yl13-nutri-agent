@@ -1,0 +1,202 @@
+"""Клиент официального MCP-сервера ВкусВилл и нормализация его данных."""
+import asyncio
+import html
+import json
+import math
+import re
+import time
+from dataclasses import dataclass
+
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+from .models import Product
+
+DEFAULT_URL = "https://mcp001.vkusvill.ru/mcp"
+NUMBER = r"\d+(?:[.,]\d+)?"
+NAME_ALLOWED = re.compile(r"[^\w ()-]+")
+CART_URL = re.compile(r"https://vkusvill\.ru/[^\s]+")
+CACHE_LIMIT = 512
+
+
+class UpstreamError(Exception):
+    def __init__(self, message="Каталог ВкусВилл недоступен.", kind="unavailable"):
+        super().__init__(message)
+        self.kind = kind
+
+
+@dataclass(frozen=True)
+class ProductInfo:
+    product: Product
+    package_grams: float
+    nutrition_per_100g: tuple[float, float, float, float] | None
+
+
+def clean_name(raw, product_id) -> str:
+    """Название товара по шаблону контракта: буквы, цифры, пробел, скобки, дефис."""
+    text = html.unescape(str(raw or "")).replace("\xa0", " ")
+    text = NAME_ALLOWED.sub(" ", text)
+    text = re.sub(r"\s+", " ", text).strip(" -")
+    if len(text) > 80:
+        text = text[:80].rstrip(" -(")
+    return text or f"Товар {product_id}"
+
+
+def parse_nutrition(properties):
+    """КБЖУ на 100 г из первой доступной записи о пищевой ценности."""
+    for prop in properties or ():
+        if not isinstance(prop, dict) or "ценност" not in str(prop.get("name") or "").lower():
+            continue
+        value = str(prop.get("value") or "")
+        for block in re.split(r"<br\s*/?>|\r?\n", value, flags=re.I):
+            kcal = re.search(rf"({NUMBER})\s*ккал", block, re.I)
+            protein = re.search(rf"белк[^\d]{{0,8}}({NUMBER})\s*г", block, re.I)
+            fat = re.search(rf"жир[^\d]{{0,8}}({NUMBER})\s*г", block, re.I)
+            carbs = re.search(rf"углевод[^\d]{{0,8}}({NUMBER})\s*г", block, re.I)
+            if not (kcal and protein and fat):
+                continue
+            numbers = [float(match[1].replace(",", ".")) for match in (kcal, protein, fat)]
+            numbers.append(float(carbs[1].replace(",", ".")) if carbs else 0.0)
+            if all(math.isfinite(number) and number >= 0 for number in numbers):
+                return tuple(numbers)
+    return None
+
+
+def package_grams(details):
+    """Масса упаковки в граммах. Товар на развес считаем за килограмм."""
+    weight = details.get("weight") if isinstance(details, dict) else None
+    if not isinstance(weight, dict):
+        return 1000.0
+    value = weight.get("value")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 1000.0
+    factor = {"кг": 1000.0, "г": 1.0, "л": 1000.0, "мл": 1.0}.get(
+        str(weight.get("unit") or "").lower()
+    )
+    if factor is None or not math.isfinite(value) or value <= 0:
+        return 1000.0
+    return max(1.0, float(value) * factor)
+
+
+def quantity_for(grams, package_grams):
+    """Количество упаковок для заданной массы рациона."""
+    return min(40.0, max(0.01, round(float(grams) / package_grams, 2)))
+
+
+class VkusVillClient:
+    def __init__(self, url=DEFAULT_URL, timeout=8.0, cache_ttl=300.0):
+        self.url = url
+        self.timeout = timeout
+        self.cache_ttl = cache_ttl
+        self._cache = {}
+
+    async def search(self, query) -> list[Product]:
+        key = ("search", query)
+        cached = self._cached(key)
+        if cached is not None:
+            return cached
+        data = await self._call(
+            "vkusvill_products_search",
+            {"q": query, "page": 1, "limit": 10, "mode": "short", "vvonly": 0},
+        )
+        products = [
+            product
+            for product in (self._product(item) for item in data.get("items") or ())
+            if product is not None
+        ]
+        return self._remember(key, products)
+
+    async def product(self, product_id) -> ProductInfo:
+        key = ("product", product_id)
+        cached = self._cached(key)
+        if cached is not None:
+            return cached
+        if not product_id.isdigit():
+            raise UpstreamError("Товар не найден.", kind="not_found")
+        data = await self._call("vkusvill_product_details", {"id": int(product_id)})
+        product = self._product(data)
+        if product is None:
+            raise UpstreamError("Каталог вернул некорректную карточку.", kind="invalid")
+        return self._remember(
+            key,
+            ProductInfo(
+                product=product,
+                package_grams=package_grams(data),
+                nutrition_per_100g=parse_nutrition(data.get("properties")),
+            ),
+        )
+
+    async def cart_link(self, items) -> str:
+        data = await self._call(
+            "vkusvill_cart_link_create",
+            {"products": [{"id": product_id, "q": quantity} for product_id, quantity in items]},
+        )
+        link = data.get("link")
+        if not isinstance(link, str) or len(link) > 300 or not CART_URL.fullmatch(link):
+            raise UpstreamError("Каталог вернул некорректную ссылку на корзину.", kind="invalid")
+        return link
+
+    @staticmethod
+    def _product(item):
+        if not isinstance(item, dict):
+            return None
+        identifier = item.get("id")
+        if isinstance(identifier, bool) or not isinstance(identifier, int) or identifier <= 0:
+            return None
+        product_id = str(identifier)
+        if len(product_id) > 48:
+            return None
+        return Product(product_id=product_id, name=clean_name(item.get("name"), product_id))
+
+    async def _call(self, name, arguments) -> dict:
+        try:
+            async with asyncio.timeout(self.timeout):
+                async with streamable_http_client(self.url) as (read, write, _):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        result = await session.call_tool(name, arguments)
+        except Exception:
+            raise UpstreamError("Каталог ВкусВилл недоступен.") from None
+        payload = self._payload(result)
+        error = payload.get("error") if isinstance(payload.get("error"), dict) else {}
+        if result.isError or payload.get("ok") is not True:
+            if error.get("http_status") == 404:
+                raise UpstreamError("Товар не найден.", kind="not_found")
+            raise UpstreamError("Каталог ВкусВилл вернул ошибку.")
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            raise UpstreamError("Каталог вернул некорректный ответ.", kind="invalid")
+        return data
+
+    @staticmethod
+    def _payload(result):
+        structured = getattr(result, "structuredContent", None)
+        if isinstance(structured, dict):
+            return structured
+        for block in getattr(result, "content", None) or ():
+            text = getattr(block, "text", None)
+            if not isinstance(text, str):
+                continue
+            try:
+                parsed = json.loads(text)
+            except ValueError:
+                continue
+            if isinstance(parsed, dict):
+                return parsed
+        return {}
+
+    def _cached(self, key):
+        entry = self._cache.get(key)
+        if entry is None:
+            return None
+        if entry[0] <= time.monotonic():
+            self._cache.pop(key, None)
+            return None
+        return entry[1]
+
+    def _remember(self, key, value):
+        if self.cache_ttl > 0:
+            if len(self._cache) >= CACHE_LIMIT:
+                self._cache.clear()
+            self._cache[key] = (time.monotonic() + self.cache_ttl, value)
+        return value

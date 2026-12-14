@@ -13,3 +13,14 @@
 
 !rag/data/docs/
 !rag/data/docs/*.pdf
+
+!catalogue/
+!catalogue/*.py
+!catalogue/requirements.txt
+!catalogue/README.md
+!catalogue/INTEGRATIONS.md
+catalogue/__pycache__/
+catalogue/**/__pycache__/
+catalogue/tests/
+catalogue/verify.py
+*.sqlite3
