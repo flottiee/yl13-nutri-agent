@@ -136,6 +136,7 @@ class Specialist(TrainerNutritionistAgent):
             prompt = (self.instruction + " Консультируй только здоровых взрослых. "
                       "Используй только факты из фрагментов, при нехватке укажи это. "
                       "Не пиши источники, страницы и ссылки, их добавляет сервер. "
+                      "Стандартный медицинский дисклеймер добавляет сервер. "
                       "Отвечай по-русски.")
             data = dict(query=query, fragments=passages, **context)
             if handoff is not None:
@@ -158,6 +159,9 @@ class Specialist(TrainerNutritionistAgent):
             check_chat_deadline()
             if suspicious(answer) or DANGER.search(answer) or re.search(r"https?://|\bстр\.\s*\d|\[[^\]]+\]", answer):
                 return Consultation("Модель вернула ответ, который не прошёл проверку.", status="rejected")
+        answer = answer.replace(DISCLAIMER, "").strip()
+        if not answer:
+            return Consultation("Модель вернула ответ без рекомендаций.", status="rejected")
         if self.topic == "nutrition":
             calculation = _calc_text(parse_and_calc(query))
             if calculation:

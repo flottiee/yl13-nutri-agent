@@ -8,7 +8,7 @@ from backend import main
 from backend.agents import Orchestrator, TrainingHandoff
 from backend.tests.browser import sign_in, signed_client
 from backend.tests.test_prompt_security import SyntheticIndex, completion, new_dialog, send, stand
-from rag.agent import TrainerNutritionistAgent
+from rag.agent import DISCLAIMER, TrainerNutritionistAgent
 
 
 JOINT = "Составь программу силовых тренировок дома и рацион на неделю."
@@ -33,6 +33,16 @@ def test_single_specialist(stand, persona, query, expected, instruction):
     request, = stand.llm_requests
     system, data = prompt(request)
     assert instruction in system and data["fragments"] and "handoff" not in data
+
+
+@pytest.mark.parametrize("query", ["Упражнения дома для новичка", JOINT])
+def test_disclaimer_appears_once_when_model_repeats_it(stand, query):
+    stand.model_reply = completion(f"Начните с разминки.\n\n{DISCLAIMER}")
+    with signed_client(main.create_app()) as client:
+        message = send(client, new_dialog(client), query)["assistant_message"]
+    assert message["allowed"]
+    assert message["content"].count(DISCLAIMER) == 1
+    assert message["content"].endswith(DISCLAIMER)
 
 
 @pytest.mark.parametrize("persona, other, field, trial_value", [
