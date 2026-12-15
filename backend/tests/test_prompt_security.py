@@ -50,6 +50,27 @@ def completion(content=SAFE_ANSWER, *, reason="stop", **extra):
     }
 
 
+def test_basket_uses_structured_provider_response_without_tools(stand):
+    stand.model_reply = completion(json.dumps({
+        "answer": "Укажите порции.", "ingredients": [],
+    }))
+    with signed_client(main.create_app()) as client:
+        path = new_dialog(client, "nutri")
+        exchange = send(client, path, "Составь рацион на неделю и подбери корзину.")
+        assert exchange["assistant_message"]["allowed"]
+        assert "pending_action_id" not in exchange
+        send(client, path, "Составь рацион на три дня.")
+
+    basket, consultation = stand.llm_requests
+    response_format = basket["response_format"]
+    assert response_format["type"] == "json_schema"
+    schema = response_format["json_schema"]["schema"]
+    assert schema["required"] == ["answer", "ingredients"]
+    assert schema["$defs"]["Ingredient"]["properties"]["grams"]["type"] == "integer"
+    assert "response_format" not in consultation
+    assert not stand.mcp_calls
+
+
 @pytest.fixture
 def stand(monkeypatch, tmp_path, request):
     class Stand:

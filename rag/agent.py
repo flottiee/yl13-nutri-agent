@@ -294,7 +294,7 @@ class OpenAIChatClient(LLMClient):
         self.model = model
 
     def complete(self, messages, **kwargs):
-        options = {"timeout": kwargs["timeout"]} if "timeout" in kwargs else {}
+        options = {name: kwargs[name] for name in ("timeout", "response_format") if name in kwargs}
         response = self.client.chat.completions.create(
             model=self.model, messages=messages,
             max_tokens=800,
