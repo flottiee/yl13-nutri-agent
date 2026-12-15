@@ -31,6 +31,11 @@ class Product(Result):
     name: ProductName
 
 
+class BasketProduct(Result):
+    product: Product | None
+    package_grams: float | None = Field(gt=0)
+
+
 class Products(Result):
     products: list[Product] = Field(max_length=20)
 

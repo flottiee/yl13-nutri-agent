@@ -125,7 +125,7 @@ async def send_message(
         elif legacy and legacy[0] in ("search_products", "get_product") and exchange.assistant_message.allowed:
             # Older releases stored only the server-rendered result of exact commands.
             candidates = []
-            for name, product_id in re.findall(r"^(.+) \(([a-zA-Z0-9_-]{1,48})\)$",
+            for name, product_id in re.findall(r"^(?:\d+[.)]\s+)?(.+) \(([a-zA-Z0-9_-]{1,48})\)$",
                                                 exchange.assistant_message.content, re.M)[:20]:
                 try:
                     candidates.append(Product(name=name, product_id=product_id))

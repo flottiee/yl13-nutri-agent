@@ -31,7 +31,7 @@ PRODUCT_ID = re.compile(r"^[a-zA-Z0-9_-]{1,48}$")
 NAME = re.compile(r"^[\w ()-]+$")
 BASKET_URL = re.compile(r"https://vkusvill\.ru/mobile\?basket&share=[0-9]+")
 HEX32 = re.compile(r"^[0-9a-f]{32}$")
-TOOLS = {"search_products", "get_product", "calculate_nutrition", "create_order", "create_basket"}
+TOOLS = {"search_products", "get_product", "get_basket_product", "calculate_nutrition", "create_order", "create_basket"}
 
 RESULTS = []
 
@@ -88,7 +88,7 @@ class Harness:
 async def verify_tools_list(harness):
     tools = await harness.session.list_tools()
     names = {tool.name for tool in tools.tools}
-    record("tools/list содержит все 5 инструментов", names == TOOLS, sorted(names))
+    record("tools/list содержит все 6 инструментов", names == TOOLS, sorted(names))
     for tool in tools.tools:
         has_schemas = isinstance(tool.inputSchema, dict) and isinstance(tool.outputSchema, dict)
         record(f"схемы {tool.name}", has_schemas and bool(tool.inputSchema) and bool(tool.outputSchema))

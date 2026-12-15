@@ -9,7 +9,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
-from catalogue.models import BasketItemInput, BasketItems, BasketReceipt, Product, Products
+from catalogue.models import BasketItemInput, BasketItems, BasketProduct, BasketReceipt, Product, Products
 
 from .chat import remaining_chat_time
 from .schemas import ActionProposal
@@ -70,6 +70,7 @@ class ProductError(Exception):
 READ_TOOLS = {
     "search_products": (SearchArgs, Products),
     "get_product": (ProductArgs, Product),
+    "get_basket_product": (ProductArgs, BasketProduct),
     "calculate_nutrition": (NutritionArgs, Nutrition),
 }
 
@@ -108,7 +109,8 @@ class ProductClient:
         except ValidationError:
             raise ProductError("Недопустимые параметры запроса к каталогу.") from None
         result = await self._call(name, args, result_schema)
-        if isinstance(result, Product) and result.product_id != args["product_id"]:
+        product = result.product if isinstance(result, BasketProduct) else result
+        if isinstance(product, Product) and product.product_id != args["product_id"]:
             raise ProductError("Каталог вернул другой продукт.")
         return result
 

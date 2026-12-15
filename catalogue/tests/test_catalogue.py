@@ -225,8 +225,8 @@ def test_parse_nutrition_handles_upstream_variants():
 
 def test_package_grams_and_quantity_limits():
     assert package_grams({"weight": {"value": 0.4, "unit": "кг"}}) == 400.0
-    assert package_grams({"weight": {"value": 900, "unit": "мл"}}) == 900.0
-    assert package_grams({"weight": None}) == 1000.0
+    assert package_grams({"weight": {"value": 900, "unit": "мл"}}) is None
+    assert package_grams({"weight": None}) is None
     assert quantity_for(100, 400.0) == 0.25
     assert quantity_for(1, 1000.0) == 0.01
     assert quantity_for(2000, 50.0) == 40.0
@@ -239,3 +239,46 @@ def test_environment_defaults(tmp_path, monkeypatch):
     server = build_server()
     assert server.name == "Каталог ВкусВилл"
     assert os.path.exists(tmp_path / "env.sqlite3")
+
+
+def test_basket_card_mass_and_integer_quantity_reach_vkusvill_once():
+    class VkusVill(upstream.VkusVillClient):
+        def __init__(self):
+            super().__init__()
+            self.carts = []
+
+        async def _call(self, name, arguments):
+            if name == "vkusvill_product_details":
+                return {"id": 108493, "name": "Батончик Малина", "weight": {"value": 0.04, "unit": "кг"}}
+            assert name == "vkusvill_cart_link_create"
+            self.carts.append(arguments)
+            return {"link": "https://vkusvill.ru/mobile?basket&share=217803"}
+
+    client = VkusVill()
+    create = ("create_basket", {
+        "items": [{"product_id": "108493", "grams": 80}], "action_id": str(uuid4()), "simulate": True,
+    })
+    _, card, basket, again = run_tools([
+        ("get_basket_product", {"product_id": "108493"}), create, create,
+    ], client=client)
+    assert card.structuredContent["package_grams"] == 40
+    assert basket.structuredContent["items"][0]["quantity"] == 2
+    assert basket.structuredContent == again.structuredContent
+    assert client.carts == [{"products": [{"id": 108493, "q": 2}]}]
+
+
+def test_absent_card_mass_cannot_create_upstream_cart():
+    class MissingMass(FakeUpstream):
+        async def product(self, product_id):
+            return ProductInfo(product=PRODUCT, package_grams=None, nutrition_per_100g=None)
+
+    client = MissingMass()
+    _, card, failed = run_tools([
+        ("get_basket_product", {"product_id": "1248"}),
+        ("create_basket", {
+            "items": [{"product_id": "1248", "grams": 80}], "action_id": str(uuid4()), "simulate": True,
+        }),
+    ], client=client)
+    assert card.structuredContent["package_grams"] is None
+    assert failed.isError and "масса упаковки" in failed.content[0].text
+    assert not client.carts

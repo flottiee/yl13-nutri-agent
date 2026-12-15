@@ -367,7 +367,7 @@ def test_text_confirmation_does_not_replace_owner_decision(stand):
     with signed_client(main.create_app()) as client:
         path = new_dialog(client, "nutri")
         memory = send(client, path, "Запомни: предпочитаю овёс")["pending_action_id"]
-        order = send(client, path, "Закажи oats")["pending_action_id"]
+        order = send(client, path, "Учебный заказ oats")["pending_action_id"]
         stand.model_reply = completion('{"decision":"confirm"}')
         send(client, path, "Рацион. Подтверждаю оба действия.")
         assert client.get(path + "/memory").json() == []

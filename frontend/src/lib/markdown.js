@@ -30,8 +30,9 @@ export function renderMarkdown(text) {
 
   const flushList = () => {
     if (list) {
+      const start = list.tag === "ol" && list.start !== 1 ? ` start="${list.start}"` : "";
       blocks.push(
-        `<${list.tag}>${list.items.map((item) => `<li>${inline(item)}</li>`).join("")}</${list.tag}>`,
+        `<${list.tag}${start}>${list.items.map((item) => `<li>${inline(item)}</li>`).join("")}</${list.tag}>`,
       );
       list = null;
     }
@@ -48,7 +49,11 @@ export function renderMarkdown(text) {
       list.items.push(bullet[1]);
     } else if (numbered) {
       flushParagraph();
-      if (list?.tag !== "ol") { flushList(); list = { tag: "ol", items: [] }; }
+      if (list?.tag !== "ol") {
+        flushList();
+        const start = Number(numbered[1]);
+        list = { tag: "ol", start: Number.isSafeInteger(start) && start > 0 ? start : 1, items: [] };
+      }
       list.items.push(numbered[2]);
     } else if (line === "") {
       flushParagraph();

@@ -8,6 +8,7 @@ import re
 import time
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
+from decimal import Decimal
 
 import httpx
 from mcp import ClientSession
@@ -33,7 +34,7 @@ class UpstreamError(Exception):
 @dataclass(frozen=True)
 class ProductInfo:
     product: Product
-    package_grams: float
+    package_grams: float | None
     nutrition_per_100g: tuple[float, float, float, float] | None
 
 
@@ -68,19 +69,15 @@ def parse_nutrition(properties):
 
 
 def package_grams(details):
-    """Масса упаковки в граммах. Товар на развес считаем за килограмм."""
+    """Масса торговой единицы из карточки ВкусВилла, в граммах."""
     weight = details.get("weight") if isinstance(details, dict) else None
     if not isinstance(weight, dict):
-        return 1000.0
+        return None
     value = weight.get("value")
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return 1000.0
-    factor = {"кг": 1000.0, "г": 1.0, "л": 1000.0, "мл": 1.0}.get(
-        str(weight.get("unit") or "").lower()
-    )
-    if factor is None or not math.isfinite(value) or value <= 0:
-        return 1000.0
-    return max(1.0, float(value) * factor)
+    if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+        return None
+    factor = {"кг": 1000, "г": 1}.get(str(weight.get("unit") or "").lower())
+    return float(Decimal(str(value)) * factor) if factor is not None else None
 
 
 def quantity_for(grams, package_grams):

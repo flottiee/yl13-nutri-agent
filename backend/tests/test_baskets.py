@@ -55,13 +55,17 @@ def catalogue(team, monkeypatch):
 
         async def list_tools(self):
             return SimpleNamespace(tools=[SimpleNamespace(name=name) for name in
-                                          ("search_products", "get_product", "calculate_nutrition", "create_order", "create_basket")])
+                                          ("search_products", "get_product", "get_basket_product", "calculate_nutrition", "create_order", "create_basket")])
 
         async def call_tool(self, name, arguments):
             calls.append((name, arguments))
             if name == "search_products":
                 query = arguments["query"]
                 payload = {"products": {
+                    "протеиновые батончики": [
+                        {"product_id": "108493", "name": "Батончик протеиновый Малина"},
+                        {"product_id": "107000", "name": "Батончик протеиновый Какао"},
+                    ],
                     "овсяные хлопья": [{"product_id": "1248", "name": "Хлопья овсяные 400 г"}],
                     "творог": [{"product_id": "36", "name": "Творог 5 400 г"}],
                     "творог 5": [{"product_id": "36", "name": "Творог 5 400 г"}],
@@ -75,6 +79,21 @@ def catalogue(team, monkeypatch):
                 }.get(query, [])}
             elif name == "get_product":
                 payload = {"product_id": arguments["product_id"], "name": "Хлопья овсяные 400 г"}
+            elif name == "get_basket_product":
+                code = arguments["product_id"]
+                names_and_masses = {
+                    "108493": ("Батончик протеиновый Малина", 40.0),
+                    "107000": ("Батончик протеиновый Какао", 50.0),
+                    "1248": ("Хлопья овсяные 400 г", 400.0),
+                    "232": ("Гречневая крупа 500 г", 500.0),
+                    "36": ("Творог 5 400 г", 400.0),
+                    "442": ("Куриное филе", None),
+                }
+                name_and_mass = names_and_masses.get(code)
+                payload = {"product": None, "package_grams": None}
+                if name_and_mass:
+                    product_name, mass = name_and_mass
+                    payload = {"product": {"product_id": code, "name": product_name}, "package_grams": mass}
             elif name == "calculate_nutrition":
                 payload = {"kcal": 390, "protein_g": 30, "fat_g": 10, "carbs_g": 48}
             elif name == "create_order":
@@ -309,7 +328,7 @@ def test_catalogue_references_and_confirmed_simulation(team, catalogue):
         send(client, path, "Сколько калорий в 150 граммах этого продукта?")
         send(client, path, "Есть ли во ВкусВилле творог?")
         send(client, path, "Рассчитай КБЖУ для 200 граммов найденного творога")
-        exchange = send(client, path, "Можно заказать этот творог?")
+        exchange = send(client, path, "Можно оформить учебный заказ на этот творог?")
         action, = client.get(path + "/actions").json()
         assert action["id"] == exchange["pending_action_id"] and action["product_id"] == "36"
         assert calls == [
@@ -339,11 +358,12 @@ def test_found_basket_requires_quantities_and_explicit_confirmation(team, catalo
         exchange = send(client, path, "Положи 350 граммов первого товара в корзину")
         action, = client.get(path + "/actions").json()
         assert action["id"] == exchange["pending_action_id"]
-        # The transport sees only the search until the authenticated decision endpoint is used.
-        assert calls == [("search_products", {"query": "овсяные хлопья"})]
+        # Until the decision endpoint is used the transport sees read-only calls.
+        assert calls == [("search_products", {"query": "овсяные хлопья"}),
+                         ("get_basket_product", {"product_id": "1248"})]
         assert decide(client, path, action, "reject").json()["status"] == "rejected"
         assert decide(client, path, action).status_code == 409
-        assert len(calls) == 1
+        assert len(calls) == 2
 
 
 def test_menu_shopping_uses_plan_without_creating_basket(team, catalogue):
@@ -424,3 +444,88 @@ def test_natural_catalogue_timeout_never_falls_back_to_consultation(team, catalo
     assert not exchange["assistant_message"]["allowed"]
     assert "не ответил" in exchange["assistant_message"]["content"]
     assert team.nutritionist.llm.complete.call_count == 1
+
+
+@pytest.mark.parametrize("query, parsed, expected", [
+    ("Закажи два батончика с номером 108493",
+     intent("basket", portions=[{"product_id": "108493", "packages": 2}]), [("108493", 80)]),
+    ("Закажи два Батончик протеиновый Малина (108493)",
+     intent("basket", choice=1, terms=["Батончик протеиновый Малина"],
+            portions=[{"product_id": "108493", "packages": 2}]), [("108493", 80)]),
+    ("Закажи две позиции с номером 108493",
+     intent("basket", portions=[{"product_id": "108493", "packages": 2}]), [("108493", 80)]),
+    ("Добавь три упаковки первого товара в корзину",
+     intent("basket", portions=[{"choice": 1, "packages": 3}]), [("108493", 120)]),
+    ("Хочу две штуки последнего товара",
+     intent("basket", portions=[{"choice": 2, "packages": 2}]), [("107000", 100)]),
+    ("Добавь 500 граммов творога",
+     intent("basket", portions=[{"name": "творог", "grams": 500}]), [("36", 500)]),
+    ("Добавь килограмм гречки и два батончика",
+     intent("basket", portions=[{"name": "гречневая крупа", "grams": 1000}, {"choice": 1, "packages": 2}]),
+     [("232", 1000), ("108493", 80)]),
+    ("Собери корзину из этих товаров", intent("basket_all"), [("108493", 40), ("107000", 50)]),
+    ("Закажи Батончик протеиновый Малина",
+     intent("basket", portions=[{"name": "Батончик протеиновый Малина", "packages": 1}]), [("108493", 40)]),
+])
+def test_natural_quantity_is_sent_only_once_after_confirmation(team, catalogue, query, parsed, expected):
+    calls, _ = catalogue
+    team.nutritionist.llm.complete.side_effect = [
+        intent("search", terms=["протеиновые батончики"]), parsed,
+    ]
+    with signed_client(main.create_app()) as client:
+        path = dialog(client)
+        search = send(client, path, "Найди во ВкусВилле протеиновые батончики")
+        assert search["assistant_message"]["content"].splitlines() == [
+            "1. Батончик протеиновый Малина (108493)", "2. Батончик протеиновый Какао (107000)",
+        ]
+        exchange = send(client, path, query)
+        action, = client.get(path + "/actions").json()
+        assert action["id"] == exchange["pending_action_id"]
+        assert action["kind"] == "create_basket" and "basket_url" not in action
+        assert [(row["product_id"], row["grams"]) for row in action["basket_items"]] == expected
+        assert not any(name.startswith("create_") for name, _ in calls)
+        confirmed = decide(client, path, action).json()
+        assert confirmed["status"] == "confirmed" and confirmed["basket_url"] == URL
+        assert decide(client, path, action).json() == confirmed
+        assert [call for call in calls if call[0].startswith("create_")] == [
+            ("create_basket", {
+                "action_id": action["id"], "simulate": True,
+                "items": [{"product_id": code, "grams": grams} for code, grams in expected],
+            }),
+        ]
+
+
+@pytest.mark.parametrize("code, message", [("99999999", "не найден"), ("442", "нет массы упаковки")])
+def test_unresolved_quantity_or_product_does_not_propose_cart(team, catalogue, code, message):
+    calls, _ = catalogue
+    team.nutritionist.llm.complete.side_effect = [
+        intent("basket", portions=[{"product_id": code, "packages": 2}]),
+    ]
+    with signed_client(main.create_app()) as client:
+        path = dialog(client)
+        exchange = send(client, path, f"Закажи две штуки товара с номером {code}")
+        assert message in exchange["assistant_message"]["content"]
+        assert code in exchange["assistant_message"]["content"]
+        assert "pending_action_id" not in exchange
+    assert calls == [("get_basket_product", {"product_id": code})]
+
+
+def test_natural_basket_cancel_and_repeat_confirmation(team, catalogue):
+    calls, _ = catalogue
+    result = intent("basket", portions=[{"product_id": "108493", "packages": 2}])
+    team.nutritionist.llm.complete.side_effect = [result, result]
+    with signed_client(main.create_app()) as client:
+        path = dialog(client)
+        query = "Закажи два Батончик протеиновый Малина (108493)"
+        rejected = {"id": send(client, path, query)["pending_action_id"]}
+        assert decide(client, path, rejected, "reject").json()["status"] == "rejected"
+        assert decide(client, path, rejected).status_code == 409
+        assert not any(tool.startswith("create_") for tool, _ in calls)
+        accepted = {"id": send(client, path, query)["pending_action_id"]}
+        assert accepted != rejected
+        confirmed = decide(client, path, accepted).json()
+        assert confirmed["basket_url"] == URL
+        assert decide(client, path, accepted).json() == confirmed
+    assert [args for name, args in calls if name == "create_basket"] == [
+        {"items": [{"product_id": "108493", "grams": 80}], "action_id": accepted["id"], "simulate": True},
+    ]

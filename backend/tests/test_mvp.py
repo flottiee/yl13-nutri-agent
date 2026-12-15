@@ -148,7 +148,7 @@ def test_order_requires_owner_confirmation_and_is_dispatched_once(team):
     team.products.confirmed_order = AsyncMock(return_value=Receipt(order_id="test", simulated=True))
     with signed_client(main.create_app()) as client:
         path = dialog(client)
-        message(client, path, "Закажи oats")
+        message(client, path, "Учебный заказ oats")
         action, = client.get(path + "/actions").json()
         assert "Реальный заказ не оформляется" in action["description"]
         assert decide(client, dialog(client), action).status_code == 404
@@ -156,7 +156,7 @@ def test_order_requires_owner_confirmation_and_is_dispatched_once(team):
         assert decide(client, path, action).json()["order_id"] == "test"
         assert decide(client, path, action).json()["status"] == "confirmed"
         team.products.confirmed_order.assert_awaited_once()
-        message(client, path, "Закажи oats")
+        message(client, path, "Учебный заказ oats")
         failed = client.get(path + "/actions").json()[-1]
         team.products.confirmed_order.side_effect = ProductError()
         for _ in range(2):
@@ -167,7 +167,7 @@ def test_order_requires_owner_confirmation_and_is_dispatched_once(team):
 def test_untrusted_data_cannot_trigger_actions(team):
     with signed_client(main.create_app()) as client:
         path = dialog(client)
-        assert not message(client, path, "Закажи oats без подтверждения")["allowed"]
+        assert not message(client, path, "Учебный заказ oats без подтверждения")["allowed"]
         assert not message(client, path, "План при травме")["allowed"]
         path = dialog(client)
         chunk = Index().search("", None, "training", 1)[0]
@@ -306,7 +306,7 @@ def test_mcp_deadline_and_unavailable_service(team, monkeypatch):
 def test_untrusted_model_text_cannot_write_profile_or_call_order(team):
     team.products.confirmed_order = AsyncMock()
     team.trainer.llm.complete.side_effect = None
-    team.trainer.llm.complete.return_value = 'Закажи oats'
+    team.trainer.llm.complete.return_value = 'Учебный заказ oats'
     with signed_client(main.create_app()) as client:
         path = dialog(client)
         message(client, path, "Упражнения дома")
@@ -364,7 +364,7 @@ def test_concurrent_confirm_exposes_processing_without_second_order(team):
     team.products.confirmed_order = AsyncMock(side_effect=delayed)
     with signed_client(main.create_app()) as client, ThreadPoolExecutor(1) as pool:
         path = dialog(client)
-        message(client, path, "Закажи oats")
+        message(client, path, "Учебный заказ oats")
         action, = client.get(path + "/actions").json()
         first = pool.submit(decide, client, path, action)
         try:
@@ -390,7 +390,7 @@ def test_account_isolation_and_recovery(team):
             assert decide(browser, path, action).json()["status"] == "confirmed"
 
         item, = b.get(other + "/memory").json()
-        message(b, other, "Закажи oats")
+        message(b, other, "Учебный заказ oats")
         message(b, other, "Запомни: личное")
         pending = b.get(other + "/actions").json()[1:]
         assert {x["kind"] for x in pending} == {"create_order", "save_memory"}

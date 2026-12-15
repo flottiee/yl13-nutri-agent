@@ -20,7 +20,7 @@ from pydantic import (
     StrictBool, StringConstraints, ValidationError,
 )
 
-from .models import BasketItem, BasketItems, BasketReceipt, Grams, Nutrition, Product, ProductID, Products, Receipt
+from .models import BasketItem, BasketItems, BasketReceipt, BasketProduct, Grams, Nutrition, Product, ProductID, Products, Receipt
 from .store import OrderStore
 from .upstream import DEFAULT_URL, UpstreamError, VkusVillClient, quantity_for
 
@@ -99,6 +99,18 @@ def build_server(client=None, store=None) -> FastMCP:
         logger.info("catalogue tool=get_product")
         return (await card(product_id)).product
 
+    @server.tool(name="get_basket_product")
+    async def get_basket_product(product_id: ProductID) -> BasketProduct:
+        """Карточка и масса одной торговой единицы для предпросмотра корзины."""
+        try:
+            async with upstream_slots:
+                info = await upstream.product(product_id)
+        except UpstreamError as error:
+            if error.kind == "not_found":
+                return BasketProduct(product=None, package_grams=None)
+            raise ToolError(Unavailable) from None
+        return BasketProduct(product=info.product, package_grams=info.package_grams)
+
     @server.tool(name="calculate_nutrition")
     async def calculate_nutrition(product_id: ProductID, grams: Grams) -> Nutrition:
         """КБЖУ указанной массы продукта в граммах."""
@@ -171,6 +183,8 @@ def build_server(client=None, store=None) -> FastMCP:
                     info = task.result()
                     if isinstance(info, ToolError):
                         raise info
+                    if info.package_grams is None:
+                        raise ToolError("В карточке товара отсутствует масса упаковки.")
                     if item.grams / info.package_grams > 40:
                         raise ToolError("Запрошенная масса превышает лимит количества ВкусВилла.")
                     quantity = quantity_for(item.grams, info.package_grams)
