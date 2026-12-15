@@ -39,7 +39,7 @@ INSTRUCTIONS = (
 def configured_client():
     return VkusVillClient(
         url=os.getenv("VKUSVILL_MCP_URL") or DEFAULT_URL,
-        timeout=float(os.getenv("VKUSVILL_TIMEOUT_SECONDS", "6")),
+        timeout=float(os.getenv("VKUSVILL_TIMEOUT_SECONDS", "12")),
         cache_ttl=float(os.getenv("VKUSVILL_CACHE_TTL_SECONDS", "300")),
     )
 
@@ -62,7 +62,7 @@ def build_server(client=None, store=None) -> FastMCP:
         ),
     )
     upstream_slots = asyncio.Semaphore(4)
-    basket_timeout = float(os.getenv("CATALOGUE_BASKET_TIMEOUT_SECONDS", "13"))
+    basket_timeout = float(os.getenv("CATALOGUE_BASKET_TIMEOUT_SECONDS", "35"))
 
     async def card(product_id):
         try:

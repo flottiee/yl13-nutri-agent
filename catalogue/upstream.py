@@ -89,7 +89,7 @@ def quantity_for(grams, package_grams):
 
 
 class VkusVillClient:
-    def __init__(self, url=DEFAULT_URL, timeout=6.0, cache_ttl=300.0):
+    def __init__(self, url=DEFAULT_URL, timeout=12.0, cache_ttl=300.0):
         self.url = url
         self.timeout = timeout
         self.cache_ttl = cache_ttl

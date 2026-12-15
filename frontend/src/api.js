@@ -131,5 +131,7 @@ export const api = {
     request(`/api/dialogs/${dialogId}/actions/${actionId}/decision`, {
       method: "PUT",
       body: { decision },
+      // The basket call can take longer than the default 30 s.
+      timeoutMs: 60_000,
     }),
 };

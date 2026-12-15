@@ -17,8 +17,8 @@ python -m catalogue
 | `CATALOGUE_HOST` / `CATALOGUE_PORT` | `127.0.0.1` / `8123` |
 | `CATALOGUE_DB_PATH` | `catalogue.sqlite3` |
 | `VKUSVILL_MCP_URL` | `https://mcp.vkusvill.ru/mcp` |
-| `VKUSVILL_TIMEOUT_SECONDS` | `6` |
-| `CATALOGUE_BASKET_TIMEOUT_SECONDS` | `13` |
+| `VKUSVILL_TIMEOUT_SECONDS` | `12` |
+| `CATALOGUE_BASKET_TIMEOUT_SECONDS` | `35` |
 | `VKUSVILL_CACHE_TTL_SECONDS` | `300` |
 
 ```sh

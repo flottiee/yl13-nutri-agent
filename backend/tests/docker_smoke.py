@@ -122,7 +122,7 @@ def main():
                    PUBLIC_ORIGIN="https://nutri.invalid", FRONTEND_URL="", CORS_ORIGINS="",
                    YANDEX_CLIENT_ID="fixture", YANDEX_REDIRECT_URI="", SESSION_TTL_SECONDS="600",
                    MCP_URL="http://catalogue:8123/mcp", VKUSVILL_MCP_URL="http://127.0.0.1:9/mcp",
-                   MCP_TIMEOUT_SECONDS="14", CATALOGUE_BASKET_TIMEOUT_SECONDS="13", VKUSVILL_TIMEOUT_SECONDS="6",
+                   MCP_TIMEOUT_SECONDS="40", CATALOGUE_BASKET_TIMEOUT_SECONDS="35", VKUSVILL_TIMEOUT_SECONDS="12",
                    LLM_MODE="offline", OPENAI_BASE_URL="",
                    AGENT_MAX_STEPS="2", API_REQUESTS_PER_MINUTE="60")
         if live_catalogue:
