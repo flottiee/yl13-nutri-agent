@@ -192,15 +192,19 @@ class Specialist(TrainerNutritionistAgent):
                     "В ingredients укажи только продукты из рациона и суммарную массу каждого "
                     "за весь период. Учитывай исключения пользователя. Дай до 20 позиций весом "
                     "от 1 до 2000 г каждая, без дублей. Если список выходит за пределы корзины, "
-                    "объясни это и предложи разбить рацион на части. Используй названия без брендов "
-                    "и знаков препинания. Не придумывай коды товаров, ссылки или наличие. "
+                    "объясни это и предложи разбить рацион на части. Пиши названия продуктов кириллицей "
+                    "без транслитерации, брендов и знаков препинания. Не придумывай коды товаров, ссылки или наличие. "
                     "Не включай в ingredients персональные данные, диагнозы или пожелания пользователя. "
                     "Не утверждай, что покупка уже оформлена или корзина создана. "
                     "Если для корзины не хватает рациона или порций, задай вопрос и верни пустой список."
                 )
+                schema = MealBasketPlan.model_json_schema()
+                # Provider JSON Schema engines may interpret \w as ASCII.
+                # MealBasketPlan still validates the returned name locally.
+                schema["$defs"]["Ingredient"]["properties"]["name"].pop("pattern")
                 response_options["response_format"] = {
                     "type": "json_schema",
-                    "json_schema": {"name": "meal_basket_plan", "schema": MealBasketPlan.model_json_schema()},
+                    "json_schema": {"name": "meal_basket_plan", "schema": schema},
                 }
             try:
                 content = prompt_data(data)

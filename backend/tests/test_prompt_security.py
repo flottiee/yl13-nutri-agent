@@ -66,7 +66,9 @@ def test_basket_uses_structured_provider_response_without_tools(stand):
     assert response_format["type"] == "json_schema"
     schema = response_format["json_schema"]["schema"]
     assert schema["required"] == ["answer", "ingredients"]
-    assert schema["$defs"]["Ingredient"]["properties"]["grams"]["type"] == "integer"
+    ingredient = schema["$defs"]["Ingredient"]["properties"]
+    assert ingredient["grams"]["type"] == "integer"
+    assert ingredient["name"]["type"] == "string" and "pattern" not in ingredient["name"]
     assert "response_format" not in consultation
     assert not stand.mcp_calls
 
