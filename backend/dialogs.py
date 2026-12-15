@@ -1,16 +1,20 @@
 import asyncio
+import re
 from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID, uuid4
+
+from pydantic import ValidationError
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 
 from .account_data import Store as AccountStore
 from .agents import FACT, ORDER, suspicious
 from .baskets import wants_basket
+from .catalogue_intent import should_classify
 from .chat import CHAT_ERRORS, run_chat
 from .personalization import load_personal_context
-from .products import ProductError, catalogue_query
+from .products import Product, ProductError, catalogue_query
 from .routing import REVISION
 from .schemas import (
     ActionDecision,
@@ -24,6 +28,7 @@ from .schemas import (
     MemoryItem,
     MemoryUpdate,
     PersonaName,
+    StoredExchange,
     MessageExchange,
     UserMessage,
 )
@@ -107,28 +112,42 @@ async def send_message(
     )
     memory = [item.content for item in store.profile(limit=20)]
     history = []
-    basket_request = dialog.persona != "trainer" and wants_basket(body.message)
     recent = store.recent(dialog.id)
     recent_queries = ()
     if REVISION.search(body.message.lower()):
         recent_queries = tuple(exchange.user_message.content for exchange, _ in recent)
     personal, revision = load_personal_context(account, body.message, recent_queries)
+    candidates = None
     for exchange, saved_revision in recent:
-        # Derive catalogue provenance from the original command, including legacy exchanges.
-        if dialog.persona != "trainer" and catalogue_query(exchange.user_message.content):
+        legacy = catalogue_query(exchange.user_message.content) if dialog.persona != "trainer" else None
+        if exchange.catalogue_products is not None:
+            candidates = exchange.catalogue_products
+        elif legacy and legacy[0] in ("search_products", "get_product") and exchange.assistant_message.allowed:
+            # Older releases stored only the server-rendered result of exact commands.
+            candidates = []
+            for name, product_id in re.findall(r"^(.+) \(([a-zA-Z0-9_-]{1,48})\)$",
+                                                exchange.assistant_message.content, re.M)[:20]:
+                try:
+                    candidates.append(Product(name=name, product_id=product_id))
+                except ValidationError:
+                    continue
+        if exchange.catalogue_response or legacy:
             continue
         messages = [exchange.user_message]
         if saved_revision is None or saved_revision == revision:
             messages.append(exchange.assistant_message)
         for message in messages:
-            history.append({"role": message.role, "content": message.content[:4000 if basket_request else 1500]})
+            history.append({"role": message.role, "content": message.content[:4000]})
     context = {"memory": memory, "history": history} if memory or history else {}
     if personal.profile or personal.journal:
         context["personal"] = personal
     if dialog.persona:
         context["persona"] = dialog.persona
-    if basket_request:
-        context["enable_basket"] = True
+    if dialog.persona != "trainer":
+        if wants_basket(body.message) or should_classify(body.message, candidates):
+            context["enable_basket"] = True
+        if candidates:
+            context["catalogue_products"] = candidates
     result = await run_chat(request, body.message, **context)
     proposal = None
     if result.allowed and not suspicious(body.message):
@@ -143,14 +162,15 @@ async def send_message(
                 result.answer = "Сократите запись памяти до 1000 символов."
         elif order and dialog.persona == "trainer":
             result.answer = "Для учебного заказа откройте чат нутрициолога или совместный чат."
-        elif order and request.app.state.products.url:
+        elif (order or result.order_product_id) and request.app.state.products.url:
+            product_id = order[1] if order else result.order_product_id
             proposal = ActionProposal(id=uuid4(), kind="create_order", title="Подтвердить учебный заказ?",
-                                      description=f"Одна единица {order[1]}. Реальный заказ не оформляется.",
-                                      product_id=order[1], status="pending", is_demo=False)
+                                      description=f"Одна единица {product_id}. Реальный заказ не оформляется.",
+                                      product_id=product_id, status="pending", is_demo=False)
             result.answer = "Это симуляция заказа. Подтвердите её в разделе действий."
         elif order:
             result.answer = "Каталог не подключён. Учебный заказ недоступен."
-        elif basket_request and result.basket_preview:
+        elif dialog.persona != "trainer" and result.basket_preview:
             proposal = ActionProposal(
                 id=uuid4(), kind="create_basket", title="Корзина ВкусВилла",
                 description="Подтверждение создаст ссылку на корзину. Покупку можно оформить самостоятельно в магазине.",
@@ -168,7 +188,9 @@ async def send_message(
     )
     exchange = MessageExchange(user_message=user_message, assistant_message=assistant_message,
                                pending_action_id=proposal.id if proposal else None)
-    store.append_exchange(dialog.id, exchange, proposal,
+    stored = StoredExchange(**exchange.model_dump(), catalogue_products=result.catalogue_products,
+                            catalogue_response=result.catalogue_response)
+    store.append_exchange(dialog.id, stored, proposal,
                           account_revision=revision if "personal" in context else None)
     return exchange
 

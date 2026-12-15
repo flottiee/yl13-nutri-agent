@@ -9,7 +9,7 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
-from catalogue.models import BasketItemInput, BasketItems, BasketReceipt
+from catalogue.models import BasketItemInput, BasketItems, BasketReceipt, Product, Products
 
 from .chat import remaining_chat_time
 from .schemas import ActionProposal
@@ -42,15 +42,6 @@ class BasketArgs(CataloguePayload):
     items: BasketItems
     action_id: UUID
     simulate: Literal[True] = True
-
-
-class Product(CataloguePayload):
-    product_id: ProductID
-    name: Annotated[str, StringConstraints(min_length=1, max_length=80, pattern=r"^[\w ()-]+$")]
-
-
-class Products(CataloguePayload):
-    products: list[Product] = Field(max_length=20)
 
 
 class Nutrition(CataloguePayload):
@@ -93,7 +84,7 @@ class ProductClient:
             raise ProductError("Каталог продуктов не подключён.")
         logger.info("MCP tool=%s", name)
         try:
-            async with asyncio.timeout(min(self.timeout, remaining_chat_time())):
+            async with asyncio.timeout(min(self.timeout, remaining_chat_time() - 0.25)):
                 async with streamable_http_client(self.url) as (read, write, _):
                     async with ClientSession(read, write) as session:
                         await session.initialize()

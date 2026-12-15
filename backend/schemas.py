@@ -6,7 +6,7 @@ from pydantic import (
     AwareDatetime, BaseModel, ConfigDict, Field, StringConstraints, field_validator,
 )
 
-from catalogue.models import BasketPreview, BasketURL
+from catalogue.models import BasketPreview, BasketURL, Product, ProductID
 
 PersonaName = Literal["trainer", "nutri", "combined"]
 AgentName = Literal["trainer", "nutri"]
@@ -92,6 +92,9 @@ class ChatResponse(BaseModel):
     sources: list[Source]
     agents: ParticipatingAgents
     basket_preview: BasketPreview | None = Field(default=None, exclude=True)
+    order_product_id: ProductID | None = Field(default=None, exclude=True)
+    catalogue_products: list[Product] | None = Field(default=None, exclude=True)
+    catalogue_response: bool = Field(default=False, exclude=True)
 
 
 class ErrorResponse(BaseModel):
@@ -146,6 +149,11 @@ class MessageExchange(BaseModel):
     pending_action_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     user_message: UserMessage
     assistant_message: AssistantMessage
+
+
+class StoredExchange(MessageExchange):
+    catalogue_products: list[Product] | None = Field(default=None, exclude_if=lambda value: value is None)
+    catalogue_response: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class MemoryUpdate(BaseModel):

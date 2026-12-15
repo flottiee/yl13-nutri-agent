@@ -13,12 +13,13 @@ BASKET_VERB = re.compile(r"\b(?:подбери|собери|подготовь|�
 BASKET_EXCLUDE = re.compile(r"\b(?:без\s+корзин|не\s+(?:надо|нужно|подбирай|собирай|создавай|делай|добавляй|формируй))", re.I)
 MANUAL_SYNTAX = "Укажите продукты и массу в граммах, например «Корзина: овсяные хлопья 400 г; гречневая крупа 500 г»."
 PACK_SIZE = re.compile(r"\s+[0-9]+\s+(?:г|кг|мл|л)$", re.I)
+PACK_MASS = re.compile(r"\s+([0-9]+)\s+(г|кг)$", re.I)
 
 
 class Ingredient(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     name: Annotated[str, StringConstraints(
-        strip_whitespace=True, min_length=2, max_length=80, pattern=r"^[\w ()-]+$",
+        strip_whitespace=True, min_length=2, max_length=80, pattern=r"^[\w ().,%+-]+$",
     )]
     grams: Grams
 
@@ -57,10 +58,10 @@ def normalized_name(name):
 
 
 def search_term(name):
-    return PACK_SIZE.sub("", name).strip() or name
+    return PACK_SIZE.sub("", name).replace("%", "").strip() or name
 
 
-def match_product(name, products):
+def match_product(name, products, *, grams=None):
     target = normalized_name(name)
     exact = {item.product_id: item for item in products if normalized_name(item.name) == target}
     if exact:
@@ -75,4 +76,19 @@ def match_product(name, products):
             and list(reversed(target_words)) in (label.split(), without_weight.split())
         ):
             matching[item.product_id] = item
-    return next(iter(matching.values())) if len(matching) == 1 else None
+    if len(matching) <= 1:
+        return next(iter(matching.values()), None)
+    if grams is None:
+        return None
+
+    # In a basket only, choose a package size among otherwise identical labels.
+    # A user still reviews the exact product and quantity before confirmation.
+    sizes = {}
+    for product in matching.values():
+        size = PACK_MASS.search(normalized_name(product.name))
+        if not size:
+            return None
+        mass = int(size[1]) * (1000 if size[2] == "кг" else 1)
+        sizes.setdefault(mass, []).append(product)
+    best = min(sizes, key=lambda mass: (mass < grams, abs(mass - grams)))
+    return sizes[best][0] if len(sizes[best]) == 1 else None

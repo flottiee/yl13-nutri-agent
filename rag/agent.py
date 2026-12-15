@@ -297,7 +297,7 @@ class OpenAIChatClient(LLMClient):
         options = {name: kwargs[name] for name in ("timeout", "response_format") if name in kwargs}
         response = self.client.chat.completions.create(
             model=self.model, messages=messages,
-            max_tokens=800,
+            max_tokens=kwargs.get("max_tokens", 800),
             temperature=kwargs.get("temperature", 0.3),
             **options,
         )

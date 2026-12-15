@@ -2,7 +2,7 @@ import sqlite3
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from .schemas import ActionProposal, Dialog, HistoryMessage, MemoryItem, MessageExchange
+from .schemas import ActionProposal, Dialog, HistoryMessage, MemoryItem, MessageExchange, StoredExchange
 
 
 def migrate(connection: sqlite3.Connection):
@@ -207,14 +207,14 @@ class DialogStore:
         )
         return [MemoryItem.model_validate_json(payload) for payload, in rows]
 
-    def recent(self, dialog_id) -> list[tuple[MessageExchange, int | None]]:
+    def recent(self, dialog_id) -> list[tuple[StoredExchange, int | None]]:
         rows = self.connection.execute(
             """SELECT payload, account_revision FROM exchanges
                WHERE dialog_id=(SELECT id FROM dialogs WHERE id=? AND user_id=?)
                ORDER BY rowid DESC LIMIT 3""",
             (str(dialog_id), self.user_id),
         )
-        return [(MessageExchange.model_validate_json(payload), revision)
+        return [(StoredExchange.model_validate_json(payload), revision)
                 for payload, revision in reversed(rows.fetchall())]
 
     def decide(self, dialog_id, action_id, confirm):

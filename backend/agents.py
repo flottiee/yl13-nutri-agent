@@ -24,6 +24,7 @@ from .baskets import (
     MANUAL_BASKET, MANUAL_SYNTAX, Ingredient, MealBasketPlan, manual_ingredients, match_product, wants_basket,
     search_term,
 )
+from .catalogue_intent import MENU, SHOP, classify, should_classify
 from .chat import chat_agent, chat_event, check_chat_deadline, remaining_chat_time
 from .personalization import PersonalContext
 from .products import Nutrition, Product, ProductClient, ProductError, Products, catalogue_query
@@ -192,8 +193,10 @@ class Specialist(TrainerNutritionistAgent):
                     "В ingredients укажи только продукты из рациона и суммарную массу каждого "
                     "за весь период. Учитывай исключения пользователя. Дай до 20 позиций весом "
                     "от 1 до 2000 г каждая, без дублей. Если список выходит за пределы корзины, "
-                    "объясни это и предложи разбить рацион на части. Пиши названия продуктов кириллицей "
-                    "без транслитерации, брендов и знаков препинания. Не придумывай коды товаров, ссылки или наличие. "
+                    "объясни это и предложи разбить рацион на части. Пиши названия продуктов кириллицей. "
+                    "Сохраняй указанные пользователем жирность, вес упаковки и точное название товара. "
+                    "При ссылке на прошлое меню бери из него порции и не добавляй новые позиции. "
+                    "Не придумывай коды товаров, ссылки или наличие. "
                     "Не включай в ingredients персональные данные, диагнозы или пожелания пользователя. "
                     "Не утверждай, что покупка уже оформлена или корзина создана. "
                     "Если для корзины не хватает рациона или порций, задай вопрос и верни пустой список."
@@ -275,16 +278,84 @@ class NutritionistAgent(Specialist):
             if suspicious(result.model_dump_json()):
                 raise ProductError("Ответ каталога не прошёл проверку.")
             if isinstance(result, Products):
-                text = "\n".join(f"{p.name} ({p.product_id})" for p in result.products)
-                return reply(text or "Каталог не нашёл подходящих продуктов.")
+                return self.search_reply([(lookup[1]["query"], result)])
             if isinstance(result, Product):
-                return reply(f"{result.name} ({result.product_id})")
+                return dict(reply(f"{result.name} ({result.product_id})"), catalogue_products=[result])
             if isinstance(result, Nutrition):
                 return reply(f"На {lookup[1]['grams']} г: {result.kcal:g} ккал, белки "
                              f"{result.protein_g:g} г, жиры {result.fat_g:g} г, углеводы {result.carbs_g:g} г.")
             raise ProductError("Каталог вернул неподдерживаемый тип результата.")
         except ProductError as error:
             return reply(str(error), allowed=False)
+
+    @staticmethod
+    def search_reply(groups):
+        sections, found = [], {}
+        for term, result in groups:
+            lines = []
+            for product in result.products[:max(1, 20 // len(groups))]:
+                if suspicious(product.name):
+                    continue
+                found.setdefault(product.product_id, product)
+                number = list(found).index(product.product_id) + 1
+                lines.append(f"{number}. {product.name} ({product.product_id})")
+            if len(groups) > 1:
+                sections.append(f"{term}:\n" + ("\n".join(lines) or "Товары не найдены."))
+            elif lines:
+                sections.extend(lines)
+        return dict(reply("\n\n".join(sections) or "Каталог не нашёл подходящих продуктов."),
+                    catalogue_products=list(found.values()))
+
+    def search_catalogue(self, products, terms):
+        async def search():
+            slots = asyncio.Semaphore(4)
+
+            async def find(term):
+                async with slots:
+                    return await products.read("search_products", {"query": term})
+
+            # Wait for each in-flight read before closing the MCP transports.
+            return await asyncio.gather(*(find(term) for term in terms), return_exceptions=True)
+
+        groups = list(zip(terms, asyncio.run(search()), strict=True))
+        if any(isinstance(result, Exception) for _, result in groups):
+            return reply("Каталог ВкусВилл не ответил или вернул неподходящие данные.", allowed=False)
+        return self.search_reply(groups)
+
+    def use_catalogue(self, products, intent, candidates):
+        if any(suspicious(term) for term in intent.terms):
+            return reply("Запрос к каталогу не прошёл проверку.", allowed=False)
+        if intent.intent == "search":
+            return self.search_catalogue(products, list(dict.fromkeys(intent.terms)))
+
+        if intent.choice:
+            product = candidates[intent.choice - 1]
+        else:
+            term = intent.terms[0]
+            try:
+                result = asyncio.run(products.read("search_products", {"query": term}))
+            except ProductError as error:
+                return reply(str(error), allowed=False)
+            options = [item for item in result.products if not suspicious(item.name)]
+            product = match_product(term, options)
+            if product is None:
+                result = self.search_reply([(term, result)])
+                if result["catalogue_products"]:
+                    result["answer"] += "\n\nУкажите номер нужного товара."
+                return result
+        if intent.intent == "order":
+            if not products.url:
+                return reply("Каталог не подключён. Учебный заказ недоступен.", allowed=False)
+            return dict(reply(f"Учебный заказ: {product.name}. Подтвердите симуляцию в разделе действий."),
+                        order_product_id=product.product_id)
+        if intent.intent == "nutrition":
+            return self.catalogue(products, ("calculate_nutrition", {
+                "product_id": product.product_id, "grams": intent.grams,
+            }))
+        result = self.catalogue(products, ("get_product", {"product_id": product.product_id}))
+        if intent.choice:
+            result.pop("catalogue_products", None)
+        return result
 
     def preview_basket(self, products, ingredients):
         if not products.url:
@@ -302,7 +373,7 @@ class NutritionistAgent(Specialist):
                     except ProductError:
                         return None, False
                 candidates = [p for p in result.products if not suspicious(p.name)]
-                return match_product(item.name, candidates), True
+                return match_product(item.name, candidates, grams=item.grams), True
 
             budget = min(products.timeout, remaining_chat_time() - 0.2)
             if budget <= 0:
@@ -374,7 +445,7 @@ class Orchestrator:
             chat_agent.reset(token)
 
     def respond(self, query, *, memory=(), history=(), persona=None, personal=PersonalContext(),
-                enable_basket=False):
+                enable_basket=False, catalogue_products=()):
         user_context = " ".join([query, *memory, *(m["content"] for m in history if m["role"] == "user")])
         safe, flags = safety_check(user_context)
         if not safe or DANGER.search(user_context) or MEDICAL.search(user_context):
@@ -382,10 +453,10 @@ class Orchestrator:
             return reply(refusal_text(flags or ["опасная нагрузка или рацион"]), allowed=False)
         fact = FACT.fullmatch(query)
         order = ORDER.fullmatch(query)
-        if re.match(r"^(?:закажи|заказать)\b", query, re.I) and not order:
-            chat_event("agent_route", route="invalid_order")
-            return reply("Учебный заказ принимается в формате «Закажи <код продукта>». "
-                         "Подтвердите его отдельно.", allowed=False)
+        if re.search(r"\bбез подтверждения\b", query, re.I) and should_classify(query, catalogue_products):
+            return reply("Для заказа или корзины требуется отдельное подтверждение.", allowed=False)
+        if suspicious(query) and (order or catalogue_query(query) or should_classify(query, catalogue_products)):
+            return reply("Запрос к каталогу не прошёл проверку.", allowed=False)
         if fact or order:
             chat_event("agent_route", route="confirmation")
             return reply("Для выполнения требуется отдельное подтверждение в диалоге.")
@@ -393,18 +464,48 @@ class Orchestrator:
         if lookup:
             chat_event("agent_route", route="catalogue", planned=["nutri"])
             result = self.run_step(self.nutritionist, self.nutritionist.catalogue, self.products, lookup)
-            return dict(result, agents=["nutri"])
-        basket = enable_basket and persona != "trainer" and wants_basket(query) and not suspicious(query)
-        manual = MANUAL_BASKET.fullmatch(query) if basket else None
+            return dict(result, agents=["nutri"], catalogue_response=True)
+
         context = dict(memory=[m for m in memory if not suspicious(m)],
                        history=[m for m in history if not suspicious(m["content"])])
+        candidates = [p for p in catalogue_products if not suspicious(p.name)]
+        basket = enable_basket and persona != "trainer" and wants_basket(query) and not suspicious(query)
+        manual = MANUAL_BASKET.fullmatch(query) if basket else None
+        # The existing structured meal planner can handle explicit menu+shopping in one call.
+        recent_menu = any(m["role"] == "user" and MENU.search(m["content"]) for m in context["history"])
+        menu_search = (persona != "trainer" and not basket and MENU.search(query) and SHOP.search(query)
+                       and bool(re.search(r"\bподбер\w*|\bнайд\w*", query, re.I)))
+        intent = None
+        if (persona != "trainer" and self.nutritionist.llm is not None and not manual
+                and not (basket and (MENU.search(query) or (recent_menu and not candidates)))
+                and not menu_search and should_classify(query, candidates) and not suspicious(query)):
+            intent = classify(self.nutritionist.llm, query, candidates, context["history"])
+            if intent is None or intent.intent == "clarify":
+                return dict(reply("Уточните действие, название или номер товара и, при необходимости, массу.",
+                                  allowed=False, agents=("nutri",)), catalogue_response=True)
+            chat_event("catalogue_intent", intent=intent.intent)
+            if intent.intent in ("search", "product", "nutrition", "order"):
+                if intent.intent == "order" and not enable_basket:
+                    return reply("Откройте диалог для подтверждения учебного заказа.", agents=("nutri",))
+                result = self.run_step(self.nutritionist, self.nutritionist.use_catalogue,
+                                       self.products, intent, candidates)
+                return dict(result, agents=["nutri"], catalogue_response=True)
+            basket = enable_basket and intent.intent in ("basket", "menu_basket")
+            menu_search = intent.intent == "menu_search"
+
+        if persona != "trainer" and self.nutritionist.llm is None and not (basket or menu_search) and SHOP.search(query):
+            return dict(reply("Для распознавания запроса к ВкусВиллу нужен режим с моделью.",
+                              allowed=False, agents=("nutri",)), catalogue_response=True)
+        if not basket and not menu_search and re.match(r"^(?:закажи|заказать)\b", query, re.I):
+            return reply("Уточните название или номер товара для учебного заказа.", allowed=False)
+        catalogue_plan = basket or menu_search
         route_history = [m for m in context["history"] if not (
             m["role"] == "user" and (FACT.fullmatch(m["content"]) or ORDER.fullmatch(m["content"]))
         )]
         route = select_route(query, persona, route_history)
-        if basket and not route.agents:
+        if catalogue_plan and not route.agents:
             route = select_route(query, "nutri", route_history)
-        if basket and not manual and not NUTRITION.search(query.lower()):
+        if catalogue_plan and not manual and not NUTRITION.search(query.lower()):
             recent_menu = next((m["content"] for m in reversed(route_history)
                                 if m["role"] == "user" and NUTRITION.search(m["content"].lower())), "")
             route = Route(route.agents, f"{route.search_query} рацион меню питание {recent_menu[:1500]}")
@@ -431,16 +532,25 @@ class Orchestrator:
             preview = self.run_step(self.nutritionist, self.nutritionist.preview_basket, self.products, ingredients)
             return dict(preview, agents=["nutri"])
 
+        if basket and intent is not None and intent.intent == "basket":
+            if not self.products.url:
+                return reply("Каталог продуктов не подключён.", allowed=False, agents=("nutri",))
+            items = [BasketPreviewItem(name=candidates[row.choice - 1].name,
+                                       product_id=candidates[row.choice - 1].product_id, grams=row.grams)
+                     for row in intent.portions]
+            return dict(reply("Проверьте товары и граммовки в разделе действий и подтвердите состав.",
+                              agents=("nutri",)), basket_preview=items, catalogue_response=True)
+
         selected = {name: personal.for_agent(name, query, route.search_query, suspicious)
                     for name in route.agents}
         specialists = {"trainer": self.trainer, "nutri": self.nutritionist}
         primary = specialists[route.agents[0]]
         first = self.run_step(primary, primary.plan, query, context | selected[primary.name],
-                              route.search_query, joint, None, basket and primary.name == "nutri")
+                              route.search_query, joint, None, catalogue_plan and primary.name == "nutri")
         if not joint:
             answer = first.answer + ("\n" + DISCLAIMER if first.status == "ok" else "")
             result = reply(answer, first.sources, allowed=first.status != "rejected", agents=(primary.name,))
-            return self.with_basket(result, first) if basket and primary.name == "nutri" else result
+            return self.with_basket(result, first, propose=basket) if catalogue_plan and primary.name == "nutri" else result
         if first.status != "ok":
             return self.incomplete(primary.name, first, (primary.name,))
 
@@ -452,7 +562,7 @@ class Orchestrator:
                          allowed=False, agents=(primary.name,))
         secondary = specialists[route.agents[1]]
         second = self.run_step(secondary, secondary.plan, query, context | selected[secondary.name],
-                               route.search_query, joint, handoff, basket and secondary.name == "nutri")
+                               route.search_query, joint, handoff, catalogue_plan and secondary.name == "nutri")
         if second.status != "ok":
             return self.incomplete(secondary.name, second, route.agents)
 
@@ -460,16 +570,22 @@ class Orchestrator:
         sections = [f"**{AGENT_LABEL[name]}**\n\n{result.answer}"
                     for name, result in zip(route.agents, (first, second))]
         result = reply("\n\n".join([*sections, DISCLAIMER]), sources.values(), agents=route.agents)
-        if basket:
-            return self.with_basket(result, first if primary.name == "nutri" else second)
+        if catalogue_plan:
+            return self.with_basket(result, first if primary.name == "nutri" else second, propose=basket)
         return result
 
-    def with_basket(self, result, consultation):
+    def with_basket(self, result, consultation, *, propose):
         if consultation.status != "ok":
             return result
         if self.nutritionist.llm is None:
             result["answer"] += "\n\nДля автоматического расчёта граммовок нужен режим с моделью. " + MANUAL_SYNTAX
             return result
+        if consultation.ingredients and not propose:
+            terms = list(dict.fromkeys(search_term(item.name) for item in consultation.ingredients))
+            found = self.run_step(self.nutritionist, self.nutritionist.search_catalogue, self.products, terms)
+            result["answer"] += "\n\n" + found.pop("answer")
+            return dict(result, **{key: value for key, value in found.items() if key != "sources"},
+                        catalogue_response=True)
         if consultation.ingredients:
             preview = self.run_step(self.nutritionist, self.nutritionist.preview_basket,
                                     self.products, consultation.ingredients)
