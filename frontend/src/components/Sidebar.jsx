@@ -29,7 +29,12 @@ const NAV_ITEMS = [
     label: "AI-Нутрициолог",
     title: "AI-Нутрициолог",
   },
-  { to: "/combined", icon: ICONS.trainer, label: "Совместный чат", title: "Совместный чат" },
+  {
+    to: "/combined",
+    icon: ICONS.trainer,
+    label: "Совместный чат",
+    title: "Совместный чат",
+  },
   { to: "/progress", icon: ICONS.chart, label: "Прогресс", title: "Прогресс" },
   { to: "/profile", icon: ICONS.user, label: "Профиль", title: "Профиль" },
 ];
@@ -102,9 +107,9 @@ export default function Sidebar() {
           onClick={toggleTheme}
         >
           <span className="theme-toggle-left">
-            <Icon paths={theme === "dark" ? ICONS.sun : ICONS.moon} />
+            <Icon paths={theme === "dark" ? ICONS.moon : ICONS.sun} />
             <span className="theme-label">
-              {theme === "dark" ? "Светлая тема" : "Тёмная тема"}
+              {theme === "dark" ? "Тёмная тема" : "Светлая тема"}
             </span>
           </span>
           <span className="switch-pill" aria-hidden="true"></span>
@@ -113,7 +118,9 @@ export default function Sidebar() {
         {isAuthenticated ? (
           <>
             <Link className="sidebar-footer" to="/profile" title="Профиль">
-              <div className="avatar">{initials(profile.name || "Аккаунт")}</div>
+              <div className="avatar">
+                {initials(profile.name || "Аккаунт")}
+              </div>
               <div className="sidebar-user-info">
                 <div className="sidebar-user-name">
                   {profile.name || "Аккаунт"}

@@ -385,7 +385,7 @@ button {
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 860px) {
   .sidebar {
     width: 72px;
     padding: 20px 10px;
