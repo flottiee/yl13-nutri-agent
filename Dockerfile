@@ -7,7 +7,18 @@ COPY frontend/public public
 COPY frontend/src src
 RUN npm run build
 
-FROM python:3.12-slim
+FROM python:3.12-slim AS catalogue
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /app
+COPY catalogue/requirements.txt catalogue/requirements.txt
+RUN python -m pip install --no-cache-dir -r catalogue/requirements.txt
+COPY catalogue/*.py catalogue/
+RUN install -d -m 0700 -o 10001 -g 10001 /var/lib/catalogue \
+    && install -m 0600 -o 10001 -g 10001 /dev/null /var/lib/catalogue/.keep
+USER 10001:10001
+CMD ["python", "-m", "catalogue"]
+
+FROM python:3.12-slim AS api
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 WORKDIR /app
@@ -16,6 +27,7 @@ COPY backend/requirements.txt backend/requirements.txt
 RUN python -m pip install --no-cache-dir -r backend/requirements.txt
 
 COPY backend/*.py backend/
+COPY catalogue/__init__.py catalogue/models.py catalogue/
 COPY --from=frontend /build/dist frontend/dist
 COPY rag/agent.py rag/embeddings.py rag/search.py rag/tools.py rag/
 COPY rag/data/docs rag/data/docs

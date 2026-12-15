@@ -227,7 +227,16 @@ class DialogStore:
             if action.status != "pending":
                 return action, False
             action.status = "confirmed" if confirm else "rejected"
-            if confirm and action.kind == "create_order":
+            if confirm and action.kind == "create_basket":
+                row = self.connection.execute(
+                    "SELECT revision FROM account_data WHERE user_id = ?", (self.user_id,)
+                ).fetchone()
+                if action.basket_account_revision == (row[0] if row else 0):
+                    action.status = "processing"
+                else:
+                    action.status = "stale"
+                    action.description = "Данные аккаунта изменились. Подберите корзину заново."
+            elif confirm and action.kind == "create_order":
                 action.status = "processing"
             elif confirm and action.kind == "save_memory":
                 item = MemoryItem(id=uuid4(), content=action.description, is_demo=False,

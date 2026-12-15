@@ -49,7 +49,7 @@ class Settings(BaseModel):
     api_requests_per_minute: int = Field(default=60, ge=1, le=10000)
     live_chat_requests_per_day: int = Field(default=200, ge=1, le=100000)
     mcp_url: str | None = None
-    mcp_timeout: float = Field(default=5, gt=0, le=60)
+    mcp_timeout: float = Field(default=14, gt=0, le=60)
     max_steps: int = Field(default=2, ge=1, le=2)
     chat_timeout: float = Field(default=20, gt=0, allow_inf_nan=False)
     cors_origins: list[str]
@@ -123,7 +123,7 @@ def load_settings() -> Settings:
         "api_requests_per_minute": os.getenv("API_REQUESTS_PER_MINUTE", "60"),
         "live_chat_requests_per_day": os.getenv("LIVE_CHAT_REQUESTS_PER_DAY", "200"),
         "mcp_url": os.getenv("MCP_URL") or None,
-        "mcp_timeout": os.getenv("MCP_TIMEOUT_SECONDS", "5"),
+        "mcp_timeout": os.getenv("MCP_TIMEOUT_SECONDS", "14"),
         "max_steps": os.getenv("AGENT_MAX_STEPS", "2"),
         "chat_timeout": os.getenv("CHAT_TIMEOUT_SECONDS", "20"),
         "cors_origins": [origin for origin in origins if origin],

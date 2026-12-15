@@ -37,6 +37,7 @@ const ACTION_STATUS = {
   stale: "Предложение устарело",
 };
 const AGENT_LABEL = { trainer: "Тренер", nutri: "Нутрициолог" };
+const BASKET_URL = /^https:\/\/vkusvill\.ru\/mobile\?basket&share=[0-9]+(?![\s\S])/;
 
 export default function Chat({ persona }) {
   usePageTitle(persona.screenTitle);
@@ -59,6 +60,7 @@ export default function Chat({ persona }) {
   const [panelTab, setPanelTab] = useState("memory");
   const [memory, setMemory] = useState([]);
   const [actions, setActions] = useState([]);
+  const [decidingActions, setDecidingActions] = useState(new Set());
   const [panelError, setPanelError] = useState(null);
   const [editingMemoryId, setEditingMemoryId] = useState(null);
   const [modal, setModal] = useState(null); // { type: "new-dialog" } | { type: "delete-memory", item }
@@ -243,8 +245,11 @@ export default function Chat({ persona }) {
   }
 
   async function decide(action, decision) {
+    const id = dialogIdRef.current;
+    setDecidingActions((current) => new Set(current).add(action.id));
     try {
-      const updated = await api.decideAction(dialogIdRef.current, action.id, decision);
+      const updated = await api.decideAction(id, action.id, decision);
+      if (id !== dialogIdRef.current) return;
       const label = ACTION_STATUS[updated.status];
       if (updated.status === "unknown" || updated.status === "stale") {
         toastError(label);
@@ -252,9 +257,18 @@ export default function Chat({ persona }) {
         toastSuccess(label);
       }
     } catch (error) {
-      toastError(error); // например, 409: по действию уже приняли другое решение
+      if (id === dialogIdRef.current) toastError(error);
+    } finally {
+      try {
+        if (id === dialogIdRef.current) await loadPanel(id);
+      } finally {
+        setDecidingActions((current) => {
+          const next = new Set(current);
+          next.delete(action.id);
+          return next;
+        });
+      }
     }
-    await loadPanel();
   }
 
   async function saveMemoryEdit(item, content) {
@@ -495,6 +509,11 @@ export default function Chat({ persona }) {
   }
 
   function renderActionCard(action) {
+    const isBasket = action.kind === "create_basket";
+    const basketUrl = isBasket && action.status === "confirmed" &&
+      typeof action.basket_url === "string" && action.basket_url.length <= 300 && BASKET_URL.test(action.basket_url)
+      ? action.basket_url : null;
+    const deciding = decidingActions.has(action.id);
     return (
       <div className="action-card" key={action.id}>
         <div
@@ -510,19 +529,28 @@ export default function Chat({ persona }) {
           {action.kind === "create_order" && <span className="demo-tag">Симуляция</span>}
         </div>
         <div className="action-desc">{action.description}</div>
+        {isBasket && action.basket_items?.length > 0 && (
+          <ul className="basket-items">
+            {action.basket_items.map((item) => (
+              <li key={item.product_id}>{item.name} · {item.grams} г</li>
+            ))}
+          </ul>
+        )}
         {action.status === "pending" ? (
           <div className="action-buttons">
             <button
               className="btn btn-primary btn-sm"
               type="button"
+              disabled={deciding}
               onClick={() => decide(action, "confirm")}
             >
               <Icon paths={ICONS.check} size={13} strokeWidth={2.5} />{" "}
-              Подтвердить
+              {isBasket ? "Создать корзину" : "Подтвердить"}
             </button>
             <button
               className="btn btn-danger btn-sm"
               type="button"
+              disabled={deciding}
               onClick={() => decide(action, "reject")}
             >
               <Icon paths={ICONS.cross} size={13} strokeWidth={2.5} /> Отклонить
@@ -541,6 +569,13 @@ export default function Chat({ persona }) {
             {ACTION_STATUS[action.status]}
             {action.order_id && ` · квитанция ${action.order_id}`}
           </span>
+        )}
+        {basketUrl && (
+          <div className="action-buttons">
+            <a className="btn btn-primary btn-sm" href={basketUrl} target="_blank" rel="noopener noreferrer">
+              Открыть корзину ВкусВилла
+            </a>
+          </div>
         )}
       </div>
     );

@@ -1,13 +1,105 @@
 """Run from repo root. Uses an isolated Compose project and disposable volumes."""
+import json
 import os
 import re
 import secrets
 import subprocess
 import tempfile
 from pathlib import Path
+from time import monotonic
 from uuid import uuid4
 
 import httpx
+
+
+def verify_live_catalogue(compose, env, client, api):
+    dialog = client.post(api + "/api/dialogs", json={"persona": "nutri"}).raise_for_status().json()
+    path = api + "/api/dialogs/" + dialog["id"]
+
+    def send(text):
+        response = client.post(path + "/messages", json={"message": text})
+        return response.raise_for_status().json()
+
+    def decide(action_id, decision):
+        return client.put(path + f"/actions/{action_id}/decision", json={"decision": decision})
+
+    started = monotonic()
+    search = send("Найди продукт овсяные хлопья")["assistant_message"]
+    assert search["allowed"] and "(64315)" in search["content"]
+    card = send("Продукт 64315")["assistant_message"]
+    assert card["allowed"] and "64315" in card["content"]
+    nutrition = send("КБЖУ 64315 100 г")["assistant_message"]
+    assert nutrition["allowed"] and "ккал" in nutrition["content"]
+    text = "Корзина: овсяные хлопья 800 г; творог 5 400 г 400 г"
+    first = send(text)["pending_action_id"]
+    assert decide(first, "reject").json()["status"] == "rejected"
+    assert decide(first, "confirm").status_code == 409
+    action_id = send(text)["pending_action_id"]
+    preview = client.get(path + "/actions").json()[-1]
+    assert preview["id"] == action_id and preview["status"] == "pending" and "basket_url" not in preview
+    items = [{k: item[k] for k in ("product_id", "grams")} for item in preview["basket_items"]]
+    assert items == [{"product_id": "64315", "grams": 800}, {"product_id": "185", "grams": 400}]
+    confirmed = decide(action_id, "confirm").raise_for_status().json()
+    assert confirmed["status"] == "confirmed", confirmed["status"]
+    assert re.fullmatch(r"https://vkusvill\.ru/mobile\?basket&share=[0-9]+", confirmed["basket_url"])
+    assert decide(action_id, "confirm").json() == confirmed
+    elapsed = monotonic() - started
+
+    def replay():
+        payload = json.dumps({"items": items, "action_id": action_id, "simulate": True})
+        result = compose(
+            "exec", "-T", "api", "python", "-c",
+            "import asyncio,json,os,sys; from backend.products import ProductClient; "
+            "from catalogue.models import BasketReceipt; "
+            "client=ProductClient(os.environ['MCP_URL']); "
+            "print(asyncio.run(client._call('create_basket',json.loads(sys.argv[1]),BasketReceipt)).model_dump_json())",
+            payload,
+        )
+        return json.loads(result)
+
+    saved = replay()
+    assert [item["quantity"] for item in saved["items"]] == [2.0, 1.0]
+    assert saved["basket_url"] == confirmed["basket_url"]
+    assert not json.loads(compose("ps", "--format", "json", "catalogue"))["Publishers"]
+    catalogue_id = compose("ps", "-q", "catalogue").strip()
+    env["VKUSVILL_MCP_URL"] = "http://127.0.0.1:9/mcp"
+    compose("up", "-d", "--no-deps", "--force-recreate", "--wait", "--wait-timeout", "45", "catalogue")
+    assert compose("ps", "-q", "catalogue").strip() != catalogue_id
+    assert replay() == saved
+    assert not send("Найди продукт яблоко")["assistant_message"]["allowed"]
+    assert decide(action_id, "confirm").json() == confirmed
+    print(f"Live catalogue: search, card, nutrition, two products, reject/replay, no published port, "
+          f"volume after recreation and upstream outage OK (live API sequence: {elapsed:.2f} s)")
+
+
+def verify_catalogue_outage(compose, client, api):
+    user_id = client.get(api + "/auth/me").raise_for_status().json()["user_id"]
+    dialog_id = client.post(api + "/api/dialogs", json={"persona": "nutri"}).raise_for_status().json()["id"]
+    path = api + "/api/dialogs/" + dialog_id
+    result = client.post(path + "/messages", json={"message": "Корзина: овсяные хлопья 400 г"})
+    assert not result.raise_for_status().json()["assistant_message"]["allowed"]
+    assert client.get(path + "/actions").json() == []
+
+    action_id = str(uuid4())
+    action = {
+        "id": action_id, "kind": "create_basket", "title": "Тест недоступности каталога", "description": "",
+        "status": "pending", "is_demo": False, "basket_account_revision": 0,
+        "basket_items": [{"product_id": "1", "name": "Проверочный продукт", "grams": 100}],
+    }
+    # Seed a synthetic preview in the disposable DB to exercise confirmation during a fresh outage.
+    compose(
+        "exec", "-T", "api", "python", "-c",
+        "import os,sqlite3,sys; from uuid import UUID; from backend.schemas import ActionProposal; "
+        "from backend.storage import DialogStore; db=sqlite3.connect(os.environ['DATABASE_PATH']); "
+        "db.execute('BEGIN'); DialogStore(db,sys.argv[3]).insert_action(UUID(sys.argv[1]),"
+        "ActionProposal.model_validate_json(sys.argv[2])); db.commit()",
+        dialog_id, json.dumps(action, ensure_ascii=False), user_id,
+    )
+    decision = path + f"/actions/{action_id}/decision"
+    first = client.put(decision, json={"decision": "confirm"}).raise_for_status().json()
+    assert first["status"] == "unknown" and "basket_url" not in first
+    assert client.put(decision, json={"decision": "confirm"}).json() == first
+    print("Catalogue outage: no preview from failed reads and no automatic retry after confirmation")
 
 
 def main():
@@ -21,14 +113,20 @@ def main():
         config = work / "compose.yaml"
         config.write_text((root / "compose.yaml").read_text()
                           .replace("build: .", f'build: "{root}"')
+                          .replace("context: .", f'context: "{root}"')
                           .replace("file: ./.secrets/", "file: ./"))
         cmd = ["docker", "compose", "-p", "nutri-check-" + uuid4().hex[:12], "-f", str(config)]
+        live_catalogue = os.getenv("NUTRI_VERIFY_VKUSVILL") == "1"
         env = dict(os.environ, NUTRI_PORT="0", NUTRI_BIND_HOST="127.0.0.1", API_USERNAME="test",
                    REQUIRE_API_AUTH="false",
                    PUBLIC_ORIGIN="https://nutri.invalid", FRONTEND_URL="", CORS_ORIGINS="",
                    YANDEX_CLIENT_ID="fixture", YANDEX_REDIRECT_URI="", SESSION_TTL_SECONDS="600",
-                   MCP_URL="", LLM_MODE="offline", OPENAI_BASE_URL="",
+                   MCP_URL="http://catalogue:8123/mcp", VKUSVILL_MCP_URL="http://127.0.0.1:9/mcp",
+                   MCP_TIMEOUT_SECONDS="14", CATALOGUE_BASKET_TIMEOUT_SECONDS="13", VKUSVILL_TIMEOUT_SECONDS="6",
+                   LLM_MODE="offline", OPENAI_BASE_URL="",
                    AGENT_MAX_STEPS="2", API_REQUESTS_PER_MINUTE="60")
+        if live_catalogue:
+            env["VKUSVILL_MCP_URL"] = "https://mcp.vkusvill.ru/mcp"
         def compose(*args, basic=False):
             files = ["-f", str(work / "compose.basic.yaml")] if basic else []
             return subprocess.check_output(cmd + files + list(args), text=True, env=env)
@@ -88,6 +186,9 @@ def main():
                     assert item["content"] == "тренируюсь утром"
                     action, = client.get(api + path + "/actions").json()
                     assert action["status"] == "confirmed"
+                if live_catalogue:
+                    verify_live_catalogue(compose, env, client, api)
+                verify_catalogue_outage(compose, client, api)
                 assert client.post(api + "/auth/logout").status_code == 204
                 assert client.get(api + "/auth/me").status_code == 401
                 print("Public Compose: assets, single/joint offline chat, PDF, logout and SQLite persistence OK")
@@ -106,6 +207,9 @@ def main():
                 assert client.get(api + "/", auth=("test", password)).status_code == 200
                 assert client.get(api + "/auth/me", auth=("test", password)).status_code == 401
                 print("Basic Compose: gate enabled and personal session still required")
+        except Exception:
+            print(compose("logs", "--tail", "30", "api", "catalogue"))
+            raise
         finally:
             compose("down", "--volumes", "--rmi", "local")
 

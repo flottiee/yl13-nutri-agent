@@ -19,8 +19,8 @@ services:
       YANDEX_REDIRECT_URI: "${YANDEX_REDIRECT_URI:-}"
       SESSION_TTL_SECONDS: "${SESSION_TTL_SECONDS:-604800}"
       CHAT_TIMEOUT_SECONDS: "${CHAT_TIMEOUT_SECONDS:-20}"
-      MCP_URL: "${MCP_URL:-}"
-      MCP_TIMEOUT_SECONDS: "${MCP_TIMEOUT_SECONDS:-5}"
+      MCP_URL: "${MCP_URL-http://catalogue:8123/mcp}"
+      MCP_TIMEOUT_SECONDS: "${MCP_TIMEOUT_SECONDS:-14}"
       AGENT_MAX_STEPS: "${AGENT_MAX_STEPS:-2}"
       RAG_EMBEDDING_MODEL: hashing
       LLM_MODE: "${LLM_MODE:-live}"
@@ -58,9 +58,43 @@ services:
       retries: 3
       start_period: 45s
 
+  catalogue:
+    build:
+      context: .
+      target: catalogue
+    environment:
+      CATALOGUE_HOST: 0.0.0.0
+      CATALOGUE_PORT: "8123"
+      CATALOGUE_DB_PATH: /var/lib/catalogue/catalogue.sqlite3
+      CATALOGUE_BASKET_TIMEOUT_SECONDS: "${CATALOGUE_BASKET_TIMEOUT_SECONDS:-13}"
+      VKUSVILL_MCP_URL: "${VKUSVILL_MCP_URL:-https://mcp.vkusvill.ru/mcp}"
+      VKUSVILL_TIMEOUT_SECONDS: "${VKUSVILL_TIMEOUT_SECONDS:-6}"
+      VKUSVILL_CACHE_TTL_SECONDS: "${VKUSVILL_CACHE_TTL_SECONDS:-300}"
+    volumes:
+      - catalogue_data:/var/lib/catalogue
+    restart: unless-stopped
+    mem_limit: 256m
+    cpus: 0.5
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8123), timeout=1).close()"]
+      interval: 10s
+      timeout: 2s
+      retries: 3
+
 volumes:
   user_data:
   rag_index:
+  catalogue_data:
 
 secrets:
   openai_api_key:

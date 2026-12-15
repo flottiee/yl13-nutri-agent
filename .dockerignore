@@ -23,3 +23,8 @@
 !frontend/public/**
 !frontend/src/
 !frontend/src/**
+
+!catalogue/
+!catalogue/*.py
+!catalogue/requirements.txt
+catalogue/verify.py

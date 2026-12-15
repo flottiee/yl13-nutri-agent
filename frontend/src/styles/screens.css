@@ -550,6 +550,13 @@
   line-height: 1.5;
 }
 
+.basket-items {
+  margin: 8px 0;
+  padding-inline-start: 20px;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
 .action-buttons {
   display: flex;
   gap: 8px;

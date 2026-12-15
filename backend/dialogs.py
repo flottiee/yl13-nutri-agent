@@ -7,6 +7,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 
 from .account_data import Store as AccountStore
 from .agents import FACT, ORDER, suspicious
+from .baskets import wants_basket
 from .chat import CHAT_ERRORS, run_chat
 from .personalization import load_personal_context
 from .products import ProductError, catalogue_query
@@ -106,6 +107,7 @@ async def send_message(
     )
     memory = [item.content for item in store.profile(limit=20)]
     history = []
+    basket_request = dialog.persona != "trainer" and wants_basket(body.message)
     recent = store.recent(dialog.id)
     recent_queries = ()
     if REVISION.search(body.message.lower()):
@@ -119,12 +121,14 @@ async def send_message(
         if saved_revision is None or saved_revision == revision:
             messages.append(exchange.assistant_message)
         for message in messages:
-            history.append({"role": message.role, "content": message.content[:1500]})
+            history.append({"role": message.role, "content": message.content[:4000 if basket_request else 1500]})
     context = {"memory": memory, "history": history} if memory or history else {}
     if personal.profile or personal.journal:
         context["personal"] = personal
     if dialog.persona:
         context["persona"] = dialog.persona
+    if basket_request:
+        context["enable_basket"] = True
     result = await run_chat(request, body.message, **context)
     proposal = None
     if result.allowed and not suspicious(body.message):
@@ -146,6 +150,13 @@ async def send_message(
             result.answer = "Это симуляция заказа. Подтвердите её в разделе действий."
         elif order:
             result.answer = "Каталог не подключён. Учебный заказ недоступен."
+        elif basket_request and result.basket_preview:
+            proposal = ActionProposal(
+                id=uuid4(), kind="create_basket", title="Корзина ВкусВилла",
+                description="Подтверждение создаст ссылку на корзину. Покупку можно оформить самостоятельно в магазине.",
+                status="pending", is_demo=False, basket_items=result.basket_preview,
+                basket_account_revision=revision,
+            )
     assistant_message = AssistantMessage(
         id=uuid4(),
         role="assistant",
@@ -228,9 +239,15 @@ async def decide_action(
             raise HTTPException(409, "По действию уже принято другое решение")
         return action
     if action.status == "processing":
+        basket = action.kind == "create_basket"
         try:
-            receipt = await request.app.state.products.confirmed_order(action)
-            action.order_id = receipt.order_id
+            products = request.app.state.products
+            if basket:
+                receipt = await products.confirmed_basket(action)
+                action.basket_url = receipt.basket_url
+            else:
+                receipt = await products.confirmed_order(action)
+                action.order_id = receipt.order_id
             action.status = "confirmed"
         except asyncio.CancelledError:
             action.status = "unknown"
@@ -238,6 +255,7 @@ async def decide_action(
             raise
         except ProductError:
             action.status = "unknown"
-            action.description = "Результат учебного заказа неизвестен. Автоматический повтор отключён."
+            subject = "корзины" if basket else "учебного заказа"
+            action.description = f"Результат {subject} неизвестен. Автоматический повтор отключён."
         store.update_action(dialog.id, action)
     return action

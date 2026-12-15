@@ -9,6 +9,9 @@ from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator
 
+from catalogue.models import BasketItemInput, BasketItems, BasketReceipt
+
+from .chat import remaining_chat_time
 from .schemas import ActionProposal
 
 logger = logging.getLogger("uvicorn.error.products")
@@ -33,6 +36,12 @@ class NutritionArgs(ProductArgs):
 
 class OrderArgs(ProductArgs):
     action_id: UUID
+
+
+class BasketArgs(CataloguePayload):
+    items: BasketItems
+    action_id: UUID
+    simulate: Literal[True] = True
 
 
 class Product(CataloguePayload):
@@ -75,7 +84,7 @@ READ_TOOLS = {
 
 
 class ProductClient:
-    def __init__(self, url, timeout=5):
+    def __init__(self, url, timeout=14):
         self.url = url
         self.timeout = timeout
 
@@ -84,7 +93,7 @@ class ProductClient:
             raise ProductError("Каталог продуктов не подключён.")
         logger.info("MCP tool=%s", name)
         try:
-            async with asyncio.timeout(self.timeout):
+            async with asyncio.timeout(min(self.timeout, remaining_chat_time())):
                 async with streamable_http_client(self.url) as (read, write, _):
                     async with ClientSession(read, write) as session:
                         await session.initialize()
@@ -95,8 +104,8 @@ class ProductClient:
                         if result.isError:
                             raise ValueError("tool failed")
                         return schema.model_validate(result.structuredContent)
-        except Exception:
-            logger.warning("MCP failure tool=%s", name)
+        except Exception as error:
+            logger.warning("MCP failure tool=%s type=%s", name, type(error).__name__)
             raise ProductError("Каталог не ответил или вернул неподходящие данные.") from None
 
     async def read(self, name, arguments):
@@ -121,6 +130,26 @@ class ProductClient:
         except ValidationError:
             raise ProductError("Недопустимые параметры учебного заказа.") from None
         return await self._call("create_order", {**args.model_dump(mode="json"), "simulate": True}, Receipt)
+
+    async def confirmed_basket(self, action: ActionProposal):
+        if action.kind != "create_basket" or action.status != "processing" or action.is_demo:
+            raise ProductError("Корзина не подтверждена.")
+        if not action.basket_items:
+            raise ProductError("Корзина пуста.")
+        try:
+            args = BasketArgs(action_id=action.id, items=[
+                BasketItemInput(product_id=item.product_id, grams=item.grams) for item in action.basket_items
+            ])
+        except ValidationError:
+            raise ProductError("Недопустимые параметры корзины.") from None
+        expected = {item.product_id: item.grams for item in args.items}
+        if len(expected) != len(args.items):
+            raise ProductError("В корзине повторяется товар.")
+        receipt = await self._call("create_basket", args.model_dump(mode="json"), BasketReceipt)
+        actual = {item.product_id: item.grams for item in receipt.items}
+        if receipt.order_id != action.id.hex or actual != expected or len(receipt.items) != len(expected):
+            raise ProductError("Каталог вернул другую корзину.")
+        return receipt
 
 
 def catalogue_query(query):

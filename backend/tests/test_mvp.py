@@ -12,7 +12,7 @@ from backend import chat, main, products
 from backend.agents import Orchestrator
 from backend.products import Product, ProductClient, ProductError, Products, Receipt
 from backend.schemas import ActionProposal
-from backend.tests import catalogue
+from backend.tests import catalogue_fixture as catalogue
 from backend.tests.browser import sign_in, signed_client
 from rag.agent import TrainerNutritionistAgent
 
