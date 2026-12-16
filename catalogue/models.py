@@ -34,6 +34,7 @@ class Product(Result):
 class BasketProduct(Result):
     product: Product | None
     package_grams: float | None = Field(gt=0)
+    sold_by_weight: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class Products(Result):

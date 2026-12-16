@@ -3,6 +3,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from .baskets import MealPlanState
+from .memory import fact_key, fact_text
 from .schemas import ActionProposal, Dialog, HistoryMessage, MemoryItem, MessageExchange, StoredExchange
 
 
@@ -75,6 +76,8 @@ def migrate(connection: sqlite3.Connection):
             if "user_id" not in columns:
                 connection.execute(f"ALTER TABLE {table} ADD COLUMN user_id TEXT REFERENCES users(id)")
             connection.execute(f"CREATE INDEX IF NOT EXISTS {table}_user ON {table}(user_id)")
+        if "superseded" not in {row[1] for row in connection.execute("PRAGMA table_info(profile)")}:
+            connection.execute("ALTER TABLE profile ADD COLUMN superseded INTEGER NOT NULL DEFAULT 0")
         if "account_revision" not in {row[1] for row in connection.execute("PRAGMA table_info(exchanges)")}:
             connection.execute("ALTER TABLE exchanges ADD COLUMN account_revision INTEGER")
         connection.execute("""
@@ -82,6 +85,14 @@ def migrate(connection: sqlite3.Connection):
             WHERE dialog_id IN (SELECT id FROM dialogs WHERE user_id IS NOT NULL)
               AND json_extract(payload,'$.status')='processing'
         """)
+
+
+def touch_account_revision(connection: sqlite3.Connection, user_id: str) -> None:
+    connection.execute(
+        """INSERT INTO account_data (user_id, revision) VALUES (?, 1)
+           ON CONFLICT(user_id) DO UPDATE SET revision = revision + 1""",
+        (user_id,),
+    )
 
 
 def reserve_live_chat(connection: sqlite3.Connection, day: str, limit: int) -> bool:
@@ -234,19 +245,77 @@ class DialogStore:
                 (action.model_dump_json(), str(action.id), str(dialog_id), self.user_id),
             )
 
-    def profile(self, limit=None):
+    def _active_facts(self):
         rows = self.connection.execute(
-            "SELECT payload FROM profile WHERE user_id=? ORDER BY rowid DESC LIMIT ?",
-            (self.user_id, limit if limit is not None else -1),
+            """SELECT payload FROM profile WHERE user_id=? AND superseded=0
+               ORDER BY json_extract(payload,'$.updated_at') DESC, rowid DESC""",
+            (self.user_id,),
         )
-        return [MemoryItem.model_validate_json(payload) for payload, in rows]
+        return (MemoryItem.model_validate_json(payload) for payload, in rows)
 
-    def recent(self, dialog_id) -> list[tuple[StoredExchange, int | None]]:
+    def profile(self, limit=None):
+        items = {}
+        for item in self._active_facts():
+            items.setdefault(fact_key(item.content), item)
+            if limit is not None and len(items) >= limit:
+                break
+        return list(items.values())
+
+    def same_preference(self, content):
+        key = fact_key(content)
+        return next((item for item in self._active_facts() if fact_key(item.content) == key), None)
+
+    def _supersede_facts(self, keys, keep_id=None):
+        ids = [(self.user_id, str(item.id)) for item in self._active_facts()
+               if item.id != keep_id and fact_key(item.content) in keys]
+        self.connection.executemany("UPDATE profile SET superseded=1 WHERE user_id=? AND id=?", ids)
+
+    def _apply_memory(self, action):
+        if action.kind == "save_memory":
+            current = self.same_preference(action.description)
+            if current:
+                if fact_text(current.content) != fact_text(action.description):
+                    action.status = "stale"
+                return
+            item = MemoryItem(id=uuid4(), content=action.description, is_demo=False,
+                              updated_at=datetime.now(UTC))
+            self.connection.execute("INSERT INTO profile (id, owner, user_id, payload) VALUES (?, '', ?, ?)",
+                                    (str(item.id), self.user_id, item.model_dump_json()))
+        else:
+            row = self.connection.execute(
+                "SELECT payload FROM profile WHERE user_id=? AND id=? AND superseded=0",
+                (self.user_id, str(action.memory_id)),
+            ).fetchone()
+            item = MemoryItem.model_validate_json(row[0]) if row else None
+            current = self.same_preference(item.content) if item else None
+            if (item is None or item.updated_at != action.previous_update
+                    or current is None or current.id != item.id):
+                action.status = "stale"
+                return
+            old_key = fact_key(item.content)
+            if action.kind == "delete_memory":
+                self._supersede_facts({old_key}, keep_id=item.id)
+                self.connection.execute("DELETE FROM profile WHERE user_id=? AND id=?", (self.user_id, str(item.id)))
+            else:
+                new_key = fact_key(action.description)
+                conflict = self.same_preference(action.description) if new_key != old_key else None
+                if conflict is not None:
+                    action.status = "stale"
+                    return
+                item.content = action.description
+                item.updated_at = datetime.now(UTC)
+                self._supersede_facts({old_key}, keep_id=item.id)
+                self.connection.execute("UPDATE profile SET payload=? WHERE user_id=? AND id=?",
+                                        (item.model_dump_json(), self.user_id, str(item.id)))
+        touch_account_revision(self.connection, self.user_id)
+
+    def recent(self, dialog_id, limit=16, *, oldest=False) -> list[tuple[StoredExchange, int | None]]:
+        order = "ASC" if oldest else "DESC"
         rows = self.connection.execute(
-            """SELECT payload, account_revision FROM exchanges
-               WHERE dialog_id=(SELECT id FROM dialogs WHERE id=? AND user_id=?)
-               ORDER BY rowid DESC LIMIT 16""",
-            (str(dialog_id), self.user_id),
+            f"""SELECT payload, account_revision FROM exchanges
+                WHERE dialog_id=(SELECT id FROM dialogs WHERE id=? AND user_id=?)
+                ORDER BY rowid {order} LIMIT ?""",
+            (str(dialog_id), self.user_id, limit),
         )
         return [(StoredExchange.model_validate_json(payload), revision)
                 for payload, revision in reversed(rows.fetchall())]
@@ -294,23 +363,7 @@ class DialogStore:
                     action.description = "Данные аккаунта или рацион изменились. Подберите корзину заново."
             elif confirm and action.kind == "create_order":
                 action.status = "processing"
-            elif confirm and action.kind == "save_memory":
-                item = MemoryItem(id=uuid4(), content=action.description, is_demo=False,
-                                  updated_at=datetime.now(UTC))
-                self.connection.execute("INSERT INTO profile (id, owner, user_id, payload) VALUES (?, '', ?, ?)",
-                                        (str(item.id), self.user_id, item.model_dump_json()))
-            elif confirm and action.kind in ("edit_memory", "delete_memory"):
-                row = self.connection.execute("SELECT payload FROM profile WHERE user_id=? AND id=?",
-                                              (self.user_id, str(action.memory_id))).fetchone()
-                item = MemoryItem.model_validate_json(row[0]) if row else None
-                if not item or item.updated_at != action.previous_update:
-                    action.status = "stale"
-                elif action.kind == "delete_memory":
-                    self.connection.execute("DELETE FROM profile WHERE user_id=? AND id=?", (self.user_id, str(item.id)))
-                else:
-                    item.content = action.description
-                    item.updated_at = datetime.now(UTC)
-                    self.connection.execute("UPDATE profile SET payload=? WHERE user_id=? AND id=?",
-                                            (item.model_dump_json(), self.user_id, str(item.id)))
+            elif confirm and action.kind in ("save_memory", "edit_memory", "delete_memory"):
+                self._apply_memory(action)
             self.update_action(dialog_id, action)
         return action, True

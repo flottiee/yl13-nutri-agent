@@ -173,7 +173,9 @@ def test_manual_basket_reject_and_stale(team, catalogue):
         action = client.get(path + "/actions").json()[-1]
         assert client.put("/api/account-data/profile", json={"goal": "Поддержание формы"}).is_success
         assert decide(client, path, action).json()["status"] == "stale"
-        assert all(name == "search_products" for name, _ in calls)
+        assert [name for name, _ in calls].count("search_products") == 4
+        assert [name for name, _ in calls].count("get_basket_product") == 4
+        assert not any(name.startswith("create_") for name, _ in calls)
         team.nutritionist.llm.complete.assert_not_called()
 
 
@@ -528,3 +530,33 @@ def test_natural_basket_cancel_and_repeat_confirmation(team, catalogue):
     assert [args for name, args in calls if name == "create_basket"] == [
         {"items": [{"product_id": "108493", "grams": 80}], "action_id": accepted["id"], "simulate": True},
     ]
+
+
+def test_bulk_packages_need_grams_and_missing_pack_mass_blocks_manual_preview(team, catalogue, monkeypatch):
+    calls, session = catalogue
+    original = session.call_tool
+
+    async def bulk(self, name, arguments):
+        response = await original(self, name, arguments)
+        if name == "get_basket_product" and arguments["product_id"] == "36":
+            response.structuredContent.update(sold_by_weight=True, package_grams=1000.0)
+        return response
+
+    monkeypatch.setattr(session, "call_tool", bulk)
+    team.nutritionist.llm.complete.side_effect = [
+        intent("basket", portions=[{"product_id": "36", "packages": 2}]),
+        intent("basket", portions=[{"product_id": "36", "grams": 505}]),
+    ]
+    with signed_client(main.create_app()) as client:
+        path = dialog(client)
+        packs = send(client, path, "Закажи две упаковки 36")
+        assert "продаётся на вес" in packs["assistant_message"]["content"]
+        assert not packs.get("pending_action_id")
+        grams = send(client, path, "Закажи 505 г 36")
+        actions = client.get(path + "/actions").json()
+        assert actions[0]["id"] == grams["pending_action_id"]
+        assert actions[0]["basket_items"][0]["grams"] == 505
+        missing = send(client, path, "Корзина: куриное филе 200 г")
+        assert "нет массы упаковки" in missing["assistant_message"]["content"]
+        assert not missing.get("pending_action_id")
+    assert not any(name == "create_basket" for name, _ in calls)

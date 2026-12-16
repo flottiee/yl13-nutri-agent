@@ -10,17 +10,22 @@ from pydantic import ValidationError
 from rag.agent import DISCLAIMER
 
 from .account_data import Store as AccountStore
-from .agents import FACT, ORDER, suspicious
+from .agents import ORDER, reply, suspicious
 from .baskets import wants_basket
 from .catalogue_intent import should_classify
 from .chat import CHAT_ERRORS, run_chat
+from .memory import (
+    FACT, FIRST_EXCHANGE, MEMORY_RECALL, fact_key, fact_text, reference_score, reference_terms, select_facts,
+)
 from .personalization import load_personal_context
 from .products import Product, ProductError, catalogue_query
+from .routing import RECALL, requested_agents
 from .schemas import (
     ActionDecision,
     ActionProposal,
     AssistantMessage,
     ChatRequest,
+    ChatResponse,
     Dialog,
     DialogCreate,
     ErrorResponse,
@@ -100,6 +105,34 @@ async def get_dialog(dialog: CurrentDialog) -> Dialog:
     return dialog
 
 
+def recalled_exchange(store, dialog_id, query, recent):
+    if not RECALL.search(query) or MEMORY_RECALL.fullmatch(query):
+        return []
+    ids = {exchange.user_message.id for exchange, _ in recent}
+    if FIRST_EXCHANGE.search(query):
+        first = store.recent(dialog_id, limit=1, oldest=True)
+        return [row for row in first if row[0].user_message.id not in ids]
+    terms = reference_terms(query)
+    if not terms:
+        return []
+    candidates = []
+    for exchange, revision in store.recent(dialog_id, limit=64):
+        if exchange.user_message.id in ids or not exchange.assistant_message.allowed:
+            continue
+        if FACT.fullmatch(exchange.user_message.content):
+            continue
+        answer = exchange.consultation_text or (
+            "" if exchange.catalogue_response else exchange.assistant_message.content
+        )
+        score = reference_score(terms, f"{exchange.user_message.content} {answer}") if answer else 0
+        if score:
+            candidates.append((score, exchange, revision))
+    if candidates:
+        _, exchange, revision = max(candidates, key=lambda row: (row[0], row[1].user_message.created_at))
+        return [(exchange, revision)]
+    return []
+
+
 @router.post(
     "/{dialog_id}/messages", status_code=201, tags=["Сообщения"],
     responses={**NOT_FOUND, **CHAT_ERRORS},
@@ -110,17 +143,22 @@ async def send_message(
     user_message = UserMessage(
         id=uuid4(), role="user", content=body.message, created_at=datetime.now(UTC)
     )
-    memory = [item.content for item in store.profile(limit=20)]
+    roles = requested_agents(body.message.lower())
+    topic = roles[0] if len(roles) == 1 else dialog.persona
     history = []
     recent = store.recent(dialog.id)
     recent_queries = tuple(exchange.user_message.content for exchange, _ in recent)
     personal, revision = load_personal_context(account, body.message, recent_queries)
+    memory = select_facts(store.profile(limit=80), body.message, topic, personal.profile)
     candidates = None
-    for exchange, saved_revision in recent:
+    recalled = recalled_exchange(store, dialog.id, body.message, recent)
+    recalled_ids = {exchange.user_message.id for exchange, _ in recalled}
+    for exchange, saved_revision in recalled + recent:
+        retrieved = exchange.user_message.id in recalled_ids
         legacy = catalogue_query(exchange.user_message.content) if dialog.persona != "trainer" else None
-        if exchange.catalogue_products is not None:
+        if not retrieved and exchange.catalogue_products is not None:
             candidates = exchange.catalogue_products
-        elif legacy and legacy[0] in ("search_products", "get_product") and exchange.assistant_message.allowed:
+        elif not retrieved and legacy and legacy[0] in ("search_products", "get_product") and exchange.assistant_message.allowed:
             # Older releases stored only the server-rendered result of exact commands.
             candidates = []
             for name, product_id in re.findall(r"^(?:\d+[.)]\s+)?(.+) \(([a-zA-Z0-9_-]{1,48})\)$",
@@ -129,7 +167,17 @@ async def send_message(
                     candidates.append(Product(name=name, product_id=product_id))
                 except ValidationError:
                     continue
-        history.append({"role": "user", "content": exchange.user_message.content[:4000]})
+        # Memory commands remain visible in the conversation but do not grant
+        # standing instructions or revive facts that the owner edited/deleted.
+        if FACT.fullmatch(exchange.user_message.content):
+            continue
+        historical = saved_revision is not None and saved_revision != revision
+        user_context = {"role": "user", "content": exchange.user_message.content[:4000]}
+        if historical:
+            user_context["historical_profile"] = True
+        if retrieved:
+            user_context["recalled"] = True
+        history.append(user_context)
         consultation = exchange.consultation_text
         if consultation is None and not legacy:
             answer = exchange.assistant_message.content
@@ -139,10 +187,13 @@ async def send_message(
                 # The older renderer added the server's standard footer before
                 # appending catalogue output. Import only the consultation prefix.
                 consultation = answer.partition(DISCLAIMER)[0] + DISCLAIMER
-        if consultation and exchange.assistant_message.allowed:
+        if (consultation and exchange.assistant_message.allowed
+                and not (historical and MEMORY_RECALL.fullmatch(exchange.user_message.content))):
             message = {"role": "assistant", "content": consultation[:6400]}
-            if saved_revision is not None and saved_revision != revision:
+            if historical:
                 message["historical_profile"] = True
+            if retrieved:
+                message.update(recalled=True, content=consultation[:1800])
             if exchange.assistant_message.agents:
                 message["agents"] = exchange.assistant_message.agents
             history.append(message)
@@ -158,7 +209,11 @@ async def send_message(
         if candidates:
             context["catalogue_products"] = candidates
         context["latest_basket"] = store.latest_basket(dialog.id)
-    result = await run_chat(request, body.message, **context)
+    if MEMORY_RECALL.fullmatch(body.message):
+        answer = "\n".join(f"- {item.content}" for item in store.profile(limit=20))
+        result = ChatResponse.model_validate(reply(answer or "В памяти пока нет подтверждённых записей."))
+    else:
+        result = await run_chat(request, body.message, **context)
     proposal = None
     if result.allowed and not suspicious(body.message):
         fact = FACT.fullmatch(body.message)
@@ -166,8 +221,14 @@ async def send_message(
         if fact:
             content = fact[1] or fact[2]
             if len(content) <= 1000:
-                proposal = ActionProposal(id=uuid4(), kind="save_memory", title="Сохранить в память?",
-                                          description=content, status="pending", is_demo=False)
+                current = store.same_preference(content)
+                if current is None:
+                    proposal = ActionProposal(id=uuid4(), kind="save_memory", title="Сохранить в память?",
+                                              description=content, status="pending", is_demo=False)
+                elif fact_text(current.content) == fact_text(content):
+                    result.answer = "Такая запись уже есть в памяти."
+                else:
+                    proposal = memory_change(current, content)
             else:
                 result.answer = "Сократите запись памяти до 1000 символов."
         elif order and dialog.persona == "trainer":
@@ -216,14 +277,20 @@ async def list_memory(dialog: CurrentDialog, store: Store) -> list[MemoryItem]:
     return store.list_memory(dialog.id) + store.profile()
 
 
+def memory_change(item, content=None):
+    return ActionProposal(id=uuid4(), kind="edit_memory" if content else "delete_memory",
+                          title="Обновить запись в памяти?" if content else "Удалить запись?",
+                          description=content or item.content, memory_id=item.id,
+                          previous_update=item.updated_at, status="pending", is_demo=False)
+
+
 def propose_change(store, dialog, memory_id, content=None):
     item = next((i for i in store.profile() if i.id == memory_id), None)
     if item is None:
         raise HTTPException(404, "Запись памяти не найдена")
-    action = ActionProposal(id=uuid4(), kind="edit_memory" if content else "delete_memory",
-                            title="Изменить запись?" if content else "Удалить запись?",
-                            description=content or item.content, memory_id=item.id,
-                            previous_update=item.updated_at, status="pending", is_demo=False)
+    if content and fact_key(content) != fact_key(item.content) and store.same_preference(content):
+        raise HTTPException(409, "Такое предпочтение уже сохранено. Отредактируйте его запись.")
+    action = memory_change(item, content)
     with store.connection:
         store.insert_action(dialog.id, action)
     return action

@@ -452,6 +452,7 @@ def test_parallel_contexts_on_shared_worker(team):
         a = dialog(client)
         message(client, a, "Запомни: маркерА")
         decide(client, a, client.get(a + "/actions").json()[0])
+        message(client, a, "Привет, маркерА")
         headers_a = {"Cookie":"nutri_local=" + client.cookies["nutri_local"],
                      "X-CSRF-Token":client.headers["X-CSRF-Token"]}
         client.cookies.clear()
@@ -459,6 +460,7 @@ def test_parallel_contexts_on_shared_worker(team):
         b = dialog(client)
         message(client, b, "Запомни: маркерБ")
         decide(client, b, client.get(b + "/actions").json()[0])
+        message(client, b, "Привет, маркерБ")
         query_a = {"message":"План тренировок дома Альфа"}
         query_b = {"message":"План тренировок дома Бета"}
         first = pool.submit(client.post, a + "/messages", json=query_a, headers=headers_a)

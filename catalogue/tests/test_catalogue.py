@@ -282,3 +282,33 @@ def test_absent_card_mass_cannot_create_upstream_cart():
     assert card.structuredContent["package_grams"] is None
     assert failed.isError and "масса упаковки" in failed.content[0].text
     assert not client.carts
+
+
+def test_bulk_card_without_package_uses_kilograms_and_exact_grams():
+    class BulkUpstream(upstream.VkusVillClient):
+        carts = []
+
+        async def _call(self, name, arguments):
+            if name == "vkusvill_product_details":
+                return {"id": 29450, "name": "Яблоко садовое", "unit": "кг", "weight": None}
+            assert name == "vkusvill_cart_link_create"
+            self.carts.append(arguments)
+            return {"link": "https://vkusvill.ru/mobile?basket&share=217804"}
+
+    client = BulkUpstream()
+    def basket(grams):
+        return "create_basket", {
+            "items": [{"product_id": "29450", "grams": grams}],
+            "action_id": str(uuid4()), "simulate": True,
+        }
+
+    command = basket(505)
+    _, card, small, created, repeated = run_tools([
+        ("get_basket_product", {"product_id": "29450"}), basket(9), command, command,
+    ], client=client)
+    assert card.structuredContent["sold_by_weight"] is True
+    assert card.structuredContent["package_grams"] == 1000
+    assert small.isError
+    assert created.structuredContent == repeated.structuredContent
+    assert client.carts == [{"products": [{"id": 29450, "q": 0.505}]}]
+    assert package_grams({"unit": "шт", "weight": None}) is None

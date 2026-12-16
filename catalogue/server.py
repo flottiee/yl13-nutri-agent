@@ -109,7 +109,8 @@ def build_server(client=None, store=None) -> FastMCP:
             if error.kind == "not_found":
                 return BasketProduct(product=None, package_grams=None)
             raise ToolError(Unavailable) from None
-        return BasketProduct(product=info.product, package_grams=info.package_grams)
+        return BasketProduct(product=info.product, package_grams=info.package_grams,
+                             sold_by_weight=info.sold_by_weight)
 
     @server.tool(name="calculate_nutrition")
     async def calculate_nutrition(product_id: ProductID, grams: Grams) -> Nutrition:
@@ -187,7 +188,12 @@ def build_server(client=None, store=None) -> FastMCP:
                         raise ToolError("В карточке товара отсутствует масса упаковки.")
                     if item.grams / info.package_grams > 40:
                         raise ToolError("Запрошенная масса превышает лимит количества ВкусВилла.")
-                    quantity = quantity_for(item.grams, info.package_grams)
+                    if info.sold_by_weight:
+                        quantity = item.grams / 1000
+                        if quantity < 0.01:
+                            raise ToolError("Для весового товара укажите не менее 10 г.")
+                    else:
+                        quantity = quantity_for(item.grams, info.package_grams)
                     basket.append(BasketItem(
                         product_id=item.product_id, name=info.product.name,
                         grams=item.grams, quantity=quantity,

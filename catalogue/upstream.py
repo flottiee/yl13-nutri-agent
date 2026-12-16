@@ -36,6 +36,7 @@ class ProductInfo:
     product: Product
     package_grams: float | None
     nutrition_per_100g: tuple[float, float, float, float] | None
+    sold_by_weight: bool = False
 
 
 def clean_name(raw, product_id) -> str:
@@ -70,6 +71,8 @@ def parse_nutrition(properties):
 
 def package_grams(details):
     """Масса торговой единицы из карточки ВкусВилла, в граммах."""
+    if sold_by_weight(details):
+        return 1000.0
     weight = details.get("weight") if isinstance(details, dict) else None
     if not isinstance(weight, dict):
         return None
@@ -78,6 +81,12 @@ def package_grams(details):
         return None
     factor = {"кг": 1000, "г": 1}.get(str(weight.get("unit") or "").lower())
     return float(Decimal(str(value)) * factor) if factor is not None else None
+
+
+def sold_by_weight(details):
+    # The card's unit is the selling unit. A kilogram is a conversion
+    # factor for q, independent of whether the card specifies a package.
+    return isinstance(details, dict) and str(details.get("unit") or "").strip().casefold() == "кг"
 
 
 def quantity_for(grams, package_grams):
@@ -130,6 +139,7 @@ class VkusVillClient:
                 product=product,
                 package_grams=package_grams(data),
                 nutrition_per_100g=parse_nutrition(properties if isinstance(properties, list) else None),
+                sold_by_weight=sold_by_weight(data),
             ),
         )
 

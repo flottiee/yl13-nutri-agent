@@ -6,6 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from .schemas import AccountData, JournalEntry, UserProfile
+from .storage import touch_account_revision
 
 
 class AccountDataStore:
@@ -55,17 +56,10 @@ class AccountDataStore:
              self.user_id, str(entry.id)),
         ).rowcount)
 
-    def _journal_changed(self):
-        self.db.execute(
-            """INSERT INTO account_data (user_id, revision) VALUES (?, 1)
-               ON CONFLICT(user_id) DO UPDATE SET revision = revision + 1""",
-            (self.user_id,),
-        )
-
     def add_entry(self, entry: JournalEntry) -> JournalEntry:
         with self.db:
             if self._insert_journal(entry):
-                self._journal_changed()
+                touch_account_revision(self.db, self.user_id)
                 return entry
             row = self.db.execute(
                 "SELECT payload FROM training_journal WHERE user_id = ? AND id = ?",
@@ -86,7 +80,7 @@ class AccountDataStore:
             ).rowcount:
                 self.db.execute("INSERT INTO deleted_journal_entries (user_id, id) VALUES (?, ?)",
                                 (self.user_id, str(entry_id)))
-                self._journal_changed()
+                touch_account_revision(self.db, self.user_id)
 
     def import_data(self, data: AccountData):
         with self.db:
@@ -101,7 +95,7 @@ class AccountDataStore:
                 )
             inserted = sum(self._insert_journal(entry) for entry in reversed(data.journal))
             if inserted:
-                self._journal_changed()
+                touch_account_revision(self.db, self.user_id)
 
 
 async def get_account_data(request: Request) -> AccountDataStore:
