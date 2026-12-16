@@ -1,10 +1,10 @@
 # Файлы с описанием и архитектурой модуля (не отслеживаются git)
-ARCHITECTURE.md
-ARCHITECTURE_SHORT.md
+/ARCHITECTURE.md
+/ARCHITECTURE_SHORT.md
 __pycache__/
 *.pyc
 data/cache/
-*.pkl 
+*.pkl
 .env
 .venv/
 venv/
@@ -13,6 +13,13 @@ venv/
 Thumbs.db
 .secrets/
 
-/nutri.sqlite3*
-/nutri-manual-test.sqlite3*
-/catalogue.sqlite3*
+# Local configuration variants and test/build artefacts.
+.env.*
+!.env.example
+.pytest_cache/
+.coverage
+htmlcov/
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*

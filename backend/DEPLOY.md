@@ -12,7 +12,9 @@ PostgreSQL, Redis и отдельный контейнер поиска для �
 2. Укажите точный Redirect URI `https://flottiee-server.tail5d1467.ts.net/auth/callback`.
    Для разработки используйте отдельное приложение и
    `http://127.0.0.1:8000/auth/callback`, если консоль разрешает loopback.
-   Если требуется HTTPS, используйте отдельный HTTPS-домен разработки и прокси.
+   Локальный Compose из примера использует порт 18083, поэтому его callback —
+   `http://127.0.0.1:18083/auth/callback`. Если требуется HTTPS, используйте
+   отдельный HTTPS-домен разработки и прокси.
 3. Выберите только `login:info`. Почта, аватар, телефон, дата рождения и
    другие API не нужны. Скопируйте Client ID в .env, секрет в закрытый файл.
    См. [регистрацию](https://yandex.ru/dev/id/doc/ru/register-auth),
@@ -58,7 +60,8 @@ cp -n .env.example .env
 install -d -m 0700 .secrets
 # Внесите YANDEX_CLIENT_ID в .env и секрет в .secrets/yandex_client_secret.
 # Для LLM_MODE=live внесите ключ провайдера в .secrets/openai_api_key.
-# При обновлении удалите HTTP origins разработки из production .env.
+# Для публичного HTTPS-сервера задайте его PUBLIC_ORIGIN, FRONTEND_URL и callback.
+# Выберите LLM_MODE=live и провайдера явно, если требуется генерация.
 (
   umask 077
   test -e .secrets/openai_api_key || touch .secrets/openai_api_key
@@ -73,8 +76,9 @@ docker compose ps
 секрет Яндекс ID и файл ключа LLM в `/run/secrets`.
 Режим `0700` закрывает каталог на хосте, а право чтения
 файлов нужно непривилегированному пользователю UID 10001 внутри контейнера.
-В production Compose по умолчанию использует `LLM_MODE=live`. Запуск с
-пустым файлом ключа завершится ошибкой. Укажите согласованный `OPENAI_MODEL`
+В `.env.example` задан локальный офлайн-режим. Compose использует `live`,
+если переменная `LLM_MODE` отсутствует. Запуск в `live` с пустым файлом
+ключа завершится ошибкой. Укажите согласованный `OPENAI_MODEL`
 и `OPENAI_BASE_URL` (базовый HTTPS URL Chat Completions, без
 `/chat/completions`). Значения по умолчанию — `gpt-4o-mini` и
 `https://api.openai.com/v1`. При подготовке закрытого стенда задайте
@@ -420,7 +424,7 @@ fi
 Схема SQLite для этого релиза сохраняется. Сохраните действующие секреты
 и параметры окружения. Для совместных сценариев нужен `AGENT_MAX_STEPS=2`.
 
-После входа в режиме live проверьте [демонстрационные запросы](../README.md#три-запроса-для-демонстрации)
+После входа в режиме live проверьте [демонстрационные запросы](../docs/architecture.md#три-запроса-для-демонстрации)
 в обоих чатах. В успешной совместной консультации должны появиться два
 раздела, источники и метки двух агентов. Сверьте `agent_route`,
 `agent_started`, `agent_handoff` и `llm_usage` для одного `request_id`.
