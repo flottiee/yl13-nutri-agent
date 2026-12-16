@@ -100,6 +100,7 @@ class ChatResponse(BaseModel):
     consultation_text: str | None = Field(default=None, exclude=True)
     meal_state: MealPlanState | None = Field(default=None, exclude=True)
     basket_plan_version: int | None = Field(default=None, exclude=True)
+    replaces_basket: UUID | None = Field(default=None, exclude=True)
 
 
 class ErrorResponse(BaseModel):

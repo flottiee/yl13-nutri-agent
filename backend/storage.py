@@ -132,7 +132,8 @@ class DialogStore:
         return dialogs
 
     def append_exchange(self, dialog_id: UUID, exchange: MessageExchange, action=None,
-                        *, account_revision: int | None = None, meal_state: MealPlanState | None = None) -> None:
+                        *, account_revision: int | None = None, meal_state: MealPlanState | None = None,
+                        replaces_basket: UUID | None = None) -> None:
         with self.connection:
             self.connection.execute(
                 """INSERT INTO exchanges (dialog_id, payload, account_revision)
@@ -158,6 +159,15 @@ class DialogStore:
                          AND (? IS NOT NULL OR json_extract(payload,'$.basket_plan_version') <> ?)""",
                     ("Состав корзины устарел. Проверьте новый подбор.", str(dialog_id), self.user_id,
                      proposal_version, meal_state.version if meal_state else None),
+                )
+            if action and replaces_basket:
+                self.connection.execute(
+                    """UPDATE actions SET payload=json_set(payload,'$.status','stale','$.description',?)
+                       WHERE id=? AND dialog_id=(SELECT id FROM dialogs WHERE id=? AND user_id=?)
+                         AND json_extract(payload,'$.kind')='create_basket'
+                         AND json_extract(payload,'$.status')='pending'""",
+                    ("Количество в корзине изменилось. Проверьте новый состав.",
+                     str(replaces_basket), str(dialog_id), self.user_id),
                 )
             if action:
                 self.insert_action(dialog_id, action)

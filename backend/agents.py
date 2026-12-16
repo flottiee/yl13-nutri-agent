@@ -628,7 +628,7 @@ class NutritionistAgent(Specialist):
                    if row.product_id == product.product_id else row for row in rows]
         return dict(reply("Количество обновлено. Проверьте и подтвердите новый состав в разделе действий."),
                     basket_preview=preview, basket_plan_version=basket.basket_plan_version,
-                    catalogue_response=True, agents=["nutri"])
+                    replaces_basket=basket.id, catalogue_response=True, agents=["nutri"])
 
 
 class Orchestrator:
@@ -912,7 +912,11 @@ class Orchestrator:
             if meal_state and meal_state.account_revision == account_revision:
                 next_state.products = {item.name: meal_state.products[item.name] for item in updated.ingredients
                                        if item.name in meal_state.products}
-            shopping = "basket" if basket else "search" if menu_search else None
+            revising_preview = (meal_state and latest_basket and latest_basket.status == "pending"
+                               and (active_operation == "edit" or MEAL_EDIT.search(query))
+                               and latest_basket.basket_plan_version == meal_state.version
+                               and latest_basket.basket_account_revision == account_revision)
+            shopping = "basket" if basket or revising_preview else "search" if menu_search else None
             return self.with_meal(result, next_state, shopping=shopping, consultation=True)
         if catalogue_plan and self.nutritionist.llm is None and result["allowed"]:
             result["answer"] += "\n\nДля автоматического расчёта граммовок нужен режим с моделью. " + MANUAL_SYNTAX

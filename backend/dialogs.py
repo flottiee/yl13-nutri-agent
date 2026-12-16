@@ -201,7 +201,8 @@ async def send_message(
     stored = StoredExchange(**exchange.model_dump(), catalogue_products=result.catalogue_products,
                             catalogue_response=result.catalogue_response, consultation_text=result.consultation_text)
     store.append_exchange(dialog.id, stored, proposal,
-                          account_revision=revision, meal_state=result.meal_state)
+                          account_revision=revision, meal_state=result.meal_state,
+                          replaces_basket=result.replaces_basket)
     return exchange
 
 

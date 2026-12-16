@@ -158,6 +158,35 @@ def test_draft_stale_after_plan_changes_and_adding_packs_uses_card(team, catalog
         assert decide(client, path, second).json()["status"] == "stale"
 
 
+def test_edit_of_active_basket_recalculates_pending_proposal(team, catalogue):
+    team.nutritionist.llm.complete.side_effect = [
+        meal_reply(ingredients=DAILY),
+        meal_reply(ingredients=[("овсяные хлопья", 50), ("гречневая крупа", 90), ("куриное филе", 140)]),
+    ]
+    with signed_client(main.create_app()) as client:
+        path = dialog(client)
+        send(client, path, "Рацион на день")
+        send(client, path, "Составь корзину")
+        edited = send(client, path, "Замени творог")
+        original, revised = client.get(path + "/actions").json()
+        assert edited["pending_action_id"] == revised["id"]
+        assert original["status"] == "stale"
+        assert revised["basket_plan_version"] == 2 and revised["status"] == "pending"
+        assert all(row["product_id"] != "36" for row in revised["basket_items"])
+    assert not any(name.startswith("create_") for name, _ in catalogue[0])
+
+
+def test_adding_packs_to_manual_basket_replaces_pending_proposal(team, catalogue):
+    with signed_client(main.create_app()) as client:
+        path = dialog(client)
+        send(client, path, "Корзина: творог 100 г")
+        send(client, path, "Добавь ещё две упаковки творога")
+        original, revised = client.get(path + "/actions").json()
+        assert original["status"] == "stale"
+        assert revised["status"] == "pending"
+        assert revised["basket_items"][0]["grams"] == 900
+
+
 @pytest.mark.parametrize("menu", [
     meal_reply(meals=1, ingredients=DAILY),
     json.dumps({"answer": "Слишком много вариантов", "menu": json.loads(meal_reply(ingredients=DAILY))["menu"] * 4}),
