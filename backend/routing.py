@@ -25,6 +25,17 @@ REVISION = re.compile(
     r"\b(?:измени|сократи|замени|скорректируй|обнови|добавь|убери|увеличь|поменяй|"
     r"снизь|повысь|перенеси|пересчитай|уменьши|вместо|теперь|новая цель|цель изменилась)\b"
 )
+RECALL = re.compile(
+    r"\b(?:ранее|прежн\w*|предыдущ\w*|до этого|выше)\b|"
+    r"\b(?:что|как)\s+(?:ты\s+)?(?:говорил\w*|советовал\w*|предложил\w*)\b|"
+    r"\b(?:почему|зачем)\s+(?:ты\s+)?(?:это\s+)?(?:предложил\w*|посоветовал\w*|выбрал\w*)\b"
+    r"|\bнапомни\b", re.I,
+)
+FOLLOWUP = re.compile(r"^\s*(?:а если|а что если|без\s+|а на\s+|на сколько|почему|и на\s+)", re.I)
+PROFILE_QUERY = re.compile(
+    r"\b(?:мой|моя|мо[еёюи]|у меня|я)\b.{0,30}\b(?:профил|вес|рост|возраст|цел|кбжу|калори|активност)"
+    r"|\b(?:сколько я вешу|какой у меня рост|сколько мне лет)\b", re.I,
+)
 NARROW = re.compile(r"\bтолько\s+(?:(?:мой|план)\s+)*(?:рацион|питани|меню|кбжу|тренир|упражнен|нагрузк)")
 
 
@@ -64,7 +75,8 @@ def requested_agents(query: str) -> tuple[AgentName, ...]:
 def route_request(query: str, previous: Route) -> Route:
     search = query.lower()
     agents = requested_agents(search)
-    if previous.agents and REVISION.search(search) and not NARROW.search(search):
+    contextual = REVISION.search(search) or FOLLOWUP.search(search) or RECALL.search(search)
+    if previous.agents and contextual and not NARROW.search(search):
         if len(previous.agents) == 2 or not agents:
             agents = agents if len(agents) == 2 else previous.agents
             search += " " + previous.search_query[:1500]
@@ -73,14 +85,16 @@ def route_request(query: str, previous: Route) -> Route:
 
 def select_route(query: str, persona: PersonaName | None, history: list[dict]) -> Route:
     previous = Route((), "")
-    if REVISION.search(query.lower()):
+    if REVISION.search(query.lower()) or FOLLOWUP.search(query) or RECALL.search(query):
         for item in history:
             if item["role"] == "user":
                 candidate = route_request(item["content"], previous)
                 if candidate.agents:
                     previous = candidate
+            elif item.get("agents"):
+                previous = Route(tuple(item["agents"]), previous.search_query)
     route = route_request(query, previous)
-    agents = route.agents
+    agents = route.agents or (("nutri",) if PROFILE_QUERY.search(query) else ())
     if persona in ("trainer", "nutri"):
         if len(agents) == 2:
             agents = (persona, "nutri" if persona == "trainer" else "trainer")

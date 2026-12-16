@@ -165,7 +165,8 @@ def test_dialog_history_and_sources(agent):
         assert client.get(f"/api/dialogs/{second.json()['id']}/messages").json() == []
         assert client.get("/api/dialogs").json() == [second.json(), dialog]
 
-    agent.respond.assert_called_once_with("Тренировка дома")
+    agent.respond.assert_called_once_with("Тренировка дома", dialog_context=True, account_revision=0,
+                                          meal_state=None, latest_basket=None)
 
 
 def test_dialog_persona_is_stored_and_filters_list(agent):

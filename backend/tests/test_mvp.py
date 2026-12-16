@@ -14,6 +14,7 @@ from backend.products import Product, ProductClient, ProductError, Products, Rec
 from backend.schemas import ActionProposal
 from backend.tests import catalogue_fixture as catalogue
 from backend.tests.browser import sign_in, signed_client
+from backend.tests.meal_fixture import as_meal_reply
 from rag.agent import TrainerNutritionistAgent
 
 
@@ -27,9 +28,11 @@ class Index:
 @pytest.fixture
 def team(monkeypatch, tmp_path):
     llm = Mock()
-    llm.complete.side_effect = lambda messages: (
-        "Занятия дома по вторникам." if "Ты тренер." in messages[0]["content"] else "Меню на день."
-    )
+    def model(messages, **kwargs):
+        answer = "Занятия дома по вторникам." if "Ты тренер." in messages[0]["content"] else "Меню на день."
+        return as_meal_reply({"messages": messages, **kwargs}, answer)
+
+    llm.complete.side_effect = model
     client = ProductClient("http://fixture.invalid/mcp")
     team = Orchestrator(TrainerNutritionistAgent(Index(), llm), client)
     monkeypatch.setattr(main, "build_agent", lambda **kwargs: team)
@@ -216,7 +219,11 @@ def test_real_index_and_provider_protocol(monkeypatch, tmp_path, caplog):
     requests = []
     def complete(request):
         body = json.loads(request.content)
-        assert "tools" not in body and body["max_tokens"] == 800
+        assert "tools" not in body
+        if not requests:
+            assert body["max_tokens"] == 800 and "response_format" not in body
+        else:
+            assert body["max_tokens"] <= 4200 and body["response_format"]["type"] == "json_schema"
         assert body["model"] == "gpt://fixture-folder/yandexgpt-5.1"
         assert request.url == "https://ai.api.cloud.yandex.net/v1/chat/completions"
         assert request.headers["OpenAI-Project"] == "fixture-folder"
@@ -226,7 +233,7 @@ def test_real_index_and_provider_protocol(monkeypatch, tmp_path, caplog):
         return httpx.Response(200, json={
             "id": "test", "object": "chat.completion", "created": 1, "model": "fixture",
             "choices": [{"index": 0, "finish_reason": "stop",
-                         "message": {"role": "assistant", "content": answer}}],
+                         "message": {"role": "assistant", "content": as_meal_reply(body, answer)}}],
             "usage": {"prompt_tokens": 40, "completion_tokens": 10, "total_tokens": 50},
         })
 
@@ -345,7 +352,7 @@ def test_followup_receives_previous_plan_without_other_dialog_history(team):
         message(client, path, "Сократи до двух дней")
         messages = team.trainer.llm.complete.call_args.args[0]
         history = json.loads(messages[1]["content"])["history"]
-        assert history[-1] == {"role": "assistant", "content": first["content"]}
+        assert history[-1] == {"role": "assistant", "content": first["content"], "agents": ["trainer"]}
         message(client, dialog(client), "Рацион на день")
         data = json.loads(team.nutritionist.llm.complete.call_args.args[0][1]["content"])
         assert data["history"] == []

@@ -19,6 +19,13 @@ PERSONAL = re.compile(
 PLAN = re.compile(r"\b(?:план\w*|программ\w*|расписани\w*|нагрузк\w*|объ[её]м\w*)", re.I)
 PROGRESS = re.compile(r"\b(?:прогресс\w*|дневник\w*|журнал\w*|результат\w*|динамик\w*|запис\w*.{0,14}трениров)", re.I)
 NUTRITION_TARGET = re.compile(r"\b(?:кбжу|калори\w*|рацион\w*|питан\w*|меню|белк\w*|макрос\w*)", re.I)
+PROFILE_FIELDS = (
+    (re.compile(r"вешу|\bвес\w*", re.I), {"weight_kg", "target_weight_kg"}),
+    (re.compile(r"рост\w*", re.I), {"height_cm"}),
+    (re.compile(r"возраст\w*|сколько мне лет", re.I), {"age_years"}),
+    (re.compile(r"цел\w*", re.I), {"goal", "goal_note"}),
+    (re.compile(r"активност\w*", re.I), {"activity_level"}),
+)
 TRAINING_CONTEXT = re.compile(
     r"\b(?:тренир\w*|нагрузк\w*|силов\w*|кардио|бег\w*|упражнен\w*)", re.I,
 )
@@ -47,12 +54,13 @@ class PersonalContext:
             texts.append("несовершеннолетний")
         return " ".join(texts)
 
-    def for_agent(self, agent, query, search_query, suspicious):
+    def for_agent(self, agent, query, search_query, suspicious, *, meal_task=False, profile_query=False):
         result = {}
         profile = self.profile
-        personalized = PERSONAL.search(query) or WEIGHT_GOAL.search(query) or search_query != query.lower()
+        personalized = (meal_task or profile_query or PERSONAL.search(query)
+                        or WEIGHT_GOAL.search(query) or search_query != query.lower())
         if profile is not None and personalized:
-            body_task = WEIGHT_GOAL.search(search_query) or BODY.search(search_query)
+            body_task = meal_task or profile_query or WEIGHT_GOAL.search(search_query) or BODY.search(search_query)
             plan_task = PLAN.search(search_query) or PROGRESS.search(search_query)
             fields = {}
             if body_task or plan_task:
@@ -63,9 +71,14 @@ class PersonalContext:
             if body_task:
                 fields.update(sex=profile.gender, height_cm=profile.height,
                               target_weight_kg=profile.targetWeight)
+            if profile_query and not meal_task and not WEIGHT_GOAL.search(query):
+                requested = set().union(*(keys for pattern, keys in PROFILE_FIELDS if pattern.search(query)))
+                if requested:
+                    fields = {key: value for key, value in fields.items() if key in requested}
             if fields := for_prompt(fields, suspicious):
                 result["current_profile"] = fields
-            if agent == "nutri" and NUTRITION_TARGET.search(search_query):
+            if agent == "nutri" and (meal_task or NUTRITION_TARGET.search(search_query) or
+                                    profile_query and re.search(r"кбжу|калори|профил", query, re.I)):
                 macros = (profile.proteinPct, profile.fatPct, profile.carbsPct)
                 if (profile.calories is not None and all(value is not None for value in macros)
                         and abs(sum(macros) - 100) < 0.01):

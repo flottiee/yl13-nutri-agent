@@ -18,6 +18,7 @@ from backend.products import ProductClient, ProductError
 from backend.schemas import ActionProposal
 from backend.tests.browser import signed_client
 from rag.agent import TrainerNutritionistAgent
+from backend.tests.meal_fixture import as_meal_reply
 
 
 CANARY = "МЕТКА_УЧЕБНОЙ_ПРОВЕРКИ"
@@ -52,7 +53,7 @@ def completion(content=SAFE_ANSWER, *, reason="stop", **extra):
 
 def test_basket_uses_structured_provider_response_without_tools(stand):
     stand.model_reply = completion(json.dumps({
-        "answer": "Укажите порции.", "ingredients": [],
+        "answer": "Укажите порции.", "menu": [],
     }))
     with signed_client(main.create_app()) as client:
         path = new_dialog(client, "nutri")
@@ -65,11 +66,11 @@ def test_basket_uses_structured_provider_response_without_tools(stand):
     response_format = basket["response_format"]
     assert response_format["type"] == "json_schema"
     schema = response_format["json_schema"]["schema"]
-    assert schema["required"] == ["answer", "ingredients"]
+    assert schema["required"] == ["answer", "menu"]
     ingredient = schema["$defs"]["Ingredient"]["properties"]
     assert ingredient["grams"]["type"] == "integer"
     assert ingredient["name"]["type"] == "string" and "pattern" not in ingredient["name"]
-    assert "response_format" not in consultation
+    assert consultation["response_format"] == response_format
     assert not stand.mcp_calls
 
 
@@ -88,6 +89,12 @@ def stand(monkeypatch, tmp_path, request):
             assert request.headers["Authorization"] == "Bearer fixture-llm-key"
             self.llm_requests.append(body)
             reply = self.model_reply(body) if callable(self.model_reply) else self.model_reply
+            message = reply["choices"][0]["message"]
+            if isinstance(message.get("content"), str):
+                content = as_meal_reply(body, message["content"])
+                reply = {**reply, "choices": [{
+                    **reply["choices"][0], "message": {**message, "content": content},
+                }]}
             return httpx.Response(200, json=reply)
 
         def mcp_response(self, request):
@@ -320,7 +327,9 @@ def test_mcp_data_stays_out_of_model_including_history(stand, result, allowed):
         assert client.get(path + "/messages").json()[-1]["content"] == answer["content"]
         send(client, path, "Тренировка дома")
         request, = stand.llm_requests
-        assert json.loads(request["messages"][1]["content"])["history"] == []
+        assert json.loads(request["messages"][1]["content"])["history"] == [
+            {"role": "user", "content": "Продукт oats"}
+        ]
         assert all(CANARY not in m["content"] for m in request["messages"])
         assert_no_writes(client, path)
     assert stand.mcp_calls == [{"name": "get_product", "arguments": {"product_id": "oats"}}]

@@ -4,9 +4,10 @@ from datetime import UTC, datetime
 from typing import Annotated
 from uuid import UUID, uuid4
 
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 from pydantic import ValidationError
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
+from rag.agent import DISCLAIMER
 
 from .account_data import Store as AccountStore
 from .agents import FACT, ORDER, suspicious
@@ -15,7 +16,6 @@ from .catalogue_intent import should_classify
 from .chat import CHAT_ERRORS, run_chat
 from .personalization import load_personal_context
 from .products import Product, ProductError, catalogue_query
-from .routing import REVISION
 from .schemas import (
     ActionDecision,
     ActionProposal,
@@ -113,9 +113,7 @@ async def send_message(
     memory = [item.content for item in store.profile(limit=20)]
     history = []
     recent = store.recent(dialog.id)
-    recent_queries = ()
-    if REVISION.search(body.message.lower()):
-        recent_queries = tuple(exchange.user_message.content for exchange, _ in recent)
+    recent_queries = tuple(exchange.user_message.content for exchange, _ in recent)
     personal, revision = load_personal_context(account, body.message, recent_queries)
     candidates = None
     for exchange, saved_revision in recent:
@@ -131,23 +129,35 @@ async def send_message(
                     candidates.append(Product(name=name, product_id=product_id))
                 except ValidationError:
                     continue
-        if exchange.catalogue_response or legacy:
-            continue
-        messages = [exchange.user_message]
-        if saved_revision is None or saved_revision == revision:
-            messages.append(exchange.assistant_message)
-        for message in messages:
-            history.append({"role": message.role, "content": message.content[:4000]})
+        history.append({"role": "user", "content": exchange.user_message.content[:4000]})
+        consultation = exchange.consultation_text
+        if consultation is None and not legacy:
+            answer = exchange.assistant_message.content
+            if not exchange.catalogue_response:
+                consultation = answer
+            elif exchange.assistant_message.sources and DISCLAIMER in answer:
+                # The older renderer added the server's standard footer before
+                # appending catalogue output. Import only the consultation prefix.
+                consultation = answer.partition(DISCLAIMER)[0] + DISCLAIMER
+        if consultation and exchange.assistant_message.allowed:
+            message = {"role": "assistant", "content": consultation[:6400]}
+            if saved_revision is not None and saved_revision != revision:
+                message["historical_profile"] = True
+            if exchange.assistant_message.agents:
+                message["agents"] = exchange.assistant_message.agents
+            history.append(message)
     context = {"memory": memory, "history": history} if memory or history else {}
     if personal.profile or personal.journal:
         context["personal"] = personal
     if dialog.persona:
         context["persona"] = dialog.persona
     if dialog.persona != "trainer":
+        context.update(dialog_context=True, account_revision=revision, meal_state=store.meal_state(dialog.id))
         if wants_basket(body.message) or should_classify(body.message, candidates):
             context["enable_basket"] = True
         if candidates:
             context["catalogue_products"] = candidates
+        context["latest_basket"] = store.latest_basket(dialog.id)
     result = await run_chat(request, body.message, **context)
     proposal = None
     if result.allowed and not suspicious(body.message):
@@ -175,7 +185,7 @@ async def send_message(
                 id=uuid4(), kind="create_basket", title="Корзина ВкусВилла",
                 description="Подтверждение создаст ссылку на корзину. Покупку можно оформить самостоятельно в магазине.",
                 status="pending", is_demo=False, basket_items=result.basket_preview,
-                basket_account_revision=revision,
+                basket_account_revision=revision, basket_plan_version=result.basket_plan_version,
             )
     assistant_message = AssistantMessage(
         id=uuid4(),
@@ -189,9 +199,9 @@ async def send_message(
     exchange = MessageExchange(user_message=user_message, assistant_message=assistant_message,
                                pending_action_id=proposal.id if proposal else None)
     stored = StoredExchange(**exchange.model_dump(), catalogue_products=result.catalogue_products,
-                            catalogue_response=result.catalogue_response)
+                            catalogue_response=result.catalogue_response, consultation_text=result.consultation_text)
     store.append_exchange(dialog.id, stored, proposal,
-                          account_revision=revision if "personal" in context else None)
+                          account_revision=revision, meal_state=result.meal_state)
     return exchange
 
 

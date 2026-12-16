@@ -7,6 +7,8 @@ from pydantic import ValidationError
 from backend import main
 from backend.agents import Orchestrator, TrainingHandoff
 from backend.tests.browser import sign_in, signed_client
+from backend.tests.meal_fixture import meal_reply
+from backend.baskets import MealBasketDraft
 from backend.tests.test_prompt_security import SyntheticIndex, completion, new_dialog, send, stand
 from rag.agent import DISCLAIMER, TrainerNutritionistAgent
 
@@ -62,10 +64,13 @@ def test_second_specialist_uses_current_result(stand, caplog, persona, other, fi
         if "handoff" not in data:
             return completion(trial_value)
         assert trial_value not in system and trial_value not in data["query"]
-        assert data["handoff"] == {"from_agent": persona, "basis": "live", field: trial_value}
+        transferred = trial_value if persona == "trainer" else MealBasketDraft.model_validate_json(
+            meal_reply(trial_value)
+        ).schedule(7, 3).render()
+        assert data["handoff"] == {"from_agent": persona, "basis": "live", field: transferred}
         assert "недоверенный результат" in system and "повлияло" in system
         # A controlled provider derives its conclusion from the transferred time.
-        time = data["handoff"][field].split()[-1].rstrip(".")
+        time = data["handoff"][field].splitlines()[0].split()[-1].rstrip(".")
         adjustment = "Перекус за час до нагрузки" if other == "nutri" else "Завершите занятие до ужина"
         return completion(f"{adjustment} в {time}.")
 

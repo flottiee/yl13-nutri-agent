@@ -2,6 +2,7 @@ import sqlite3
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+from .baskets import MealPlanState
 from .schemas import ActionProposal, Dialog, HistoryMessage, MemoryItem, MessageExchange, StoredExchange
 
 
@@ -47,6 +48,10 @@ def migrate(connection: sqlite3.Connection):
             );
             CREATE TABLE IF NOT EXISTS dialogs (
                 id TEXT PRIMARY KEY, payload TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS meal_plans (
+                dialog_id TEXT PRIMARY KEY REFERENCES dialogs(id),
+                payload TEXT NOT NULL
             );
             CREATE TABLE IF NOT EXISTS exchanges (
                 dialog_id TEXT NOT NULL REFERENCES dialogs(id),
@@ -127,7 +132,7 @@ class DialogStore:
         return dialogs
 
     def append_exchange(self, dialog_id: UUID, exchange: MessageExchange, action=None,
-                        *, account_revision: int | None = None) -> None:
+                        *, account_revision: int | None = None, meal_state: MealPlanState | None = None) -> None:
         with self.connection:
             self.connection.execute(
                 """INSERT INTO exchanges (dialog_id, payload, account_revision)
@@ -135,6 +140,25 @@ class DialogStore:
                 (exchange.model_dump_json(), account_revision, str(dialog_id), self.user_id),
             )
 
+            if meal_state:
+                self.connection.execute(
+                    """INSERT INTO meal_plans (dialog_id, payload)
+                       SELECT id, ? FROM dialogs WHERE id=? AND user_id=?
+                       ON CONFLICT(dialog_id) DO UPDATE SET payload=excluded.payload""",
+                    (meal_state.model_dump_json(), str(dialog_id), self.user_id),
+                )
+            proposal_version = action.basket_plan_version if action and action.kind == "create_basket" else None
+            if meal_state or proposal_version is not None:
+                self.connection.execute(
+                    """UPDATE actions SET payload=json_set(payload,'$.status','stale','$.description',?)
+                       WHERE dialog_id=(SELECT id FROM dialogs WHERE id=? AND user_id=?)
+                         AND json_extract(payload,'$.kind')='create_basket'
+                         AND json_extract(payload,'$.status')='pending'
+                         AND json_extract(payload,'$.basket_plan_version') IS NOT NULL
+                         AND (? IS NOT NULL OR json_extract(payload,'$.basket_plan_version') <> ?)""",
+                    ("Состав корзины устарел. Проверьте новый подбор.", str(dialog_id), self.user_id,
+                     proposal_version, meal_state.version if meal_state else None),
+                )
             if action:
                 self.insert_action(dialog_id, action)
 
@@ -211,11 +235,29 @@ class DialogStore:
         rows = self.connection.execute(
             """SELECT payload, account_revision FROM exchanges
                WHERE dialog_id=(SELECT id FROM dialogs WHERE id=? AND user_id=?)
-               ORDER BY rowid DESC LIMIT 3""",
+               ORDER BY rowid DESC LIMIT 16""",
             (str(dialog_id), self.user_id),
         )
         return [(StoredExchange.model_validate_json(payload), revision)
                 for payload, revision in reversed(rows.fetchall())]
+
+    def meal_state(self, dialog_id: UUID) -> MealPlanState | None:
+        row = self.connection.execute(
+            """SELECT payload FROM meal_plans WHERE dialog_id=
+               (SELECT id FROM dialogs WHERE id=? AND user_id=?)""",
+            (str(dialog_id), self.user_id),
+        ).fetchone()
+        return MealPlanState.model_validate_json(row[0]) if row else None
+
+    def latest_basket(self, dialog_id: UUID) -> ActionProposal | None:
+        row = self.connection.execute(
+            """SELECT payload FROM actions WHERE dialog_id=
+               (SELECT id FROM dialogs WHERE id=? AND user_id=?)
+                 AND json_extract(payload,'$.kind')='create_basket'
+               ORDER BY rowid DESC LIMIT 1""",
+            (str(dialog_id), self.user_id),
+        ).fetchone()
+        return ActionProposal.model_validate_json(row[0]) if row else None
 
     def decide(self, dialog_id, action_id, confirm):
         """Claim exactly once. Commit before contacting the remote order service."""
@@ -231,11 +273,15 @@ class DialogStore:
                 row = self.connection.execute(
                     "SELECT revision FROM account_data WHERE user_id = ?", (self.user_id,)
                 ).fetchone()
-                if action.basket_account_revision == (row[0] if row else 0):
+                plan = self.meal_state(dialog_id) if action.basket_plan_version is not None else None
+                plan_current = action.basket_plan_version is None or (
+                    plan is not None and plan.version == action.basket_plan_version
+                )
+                if plan_current and action.basket_account_revision == (row[0] if row else 0):
                     action.status = "processing"
                 else:
                     action.status = "stale"
-                    action.description = "Данные аккаунта изменились. Подберите корзину заново."
+                    action.description = "Данные аккаунта или рацион изменились. Подберите корзину заново."
             elif confirm and action.kind == "create_order":
                 action.status = "processing"
             elif confirm and action.kind == "save_memory":

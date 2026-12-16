@@ -128,7 +128,9 @@ def test_update_clear_same_dialog_and_new_dialog_after_restart(stand):
         assert data["current_profile"] == {
             "age_years": 31, "weight_kg": 72.1, "goal": "Учебная обновлённая цель",
         }
-        assert "74.2" not in json.dumps(data)
+        previous = next(row for row in data["history"] if row["role"] == "assistant")
+        assert "74.2" in previous["content"] and previous["historical_profile"] is True
+        assert "74.2" not in json.dumps(data["current_profile"])
         assert any("74.2" in message["content"] for message in client.get(path + "/messages").json())
         cookies = dict(client.cookies)
 
@@ -139,7 +141,8 @@ def test_update_clear_same_dialog_and_new_dialog_after_restart(stand):
         assert client.put(ACCOUNT + "/profile", json={}).status_code == 200
         send(client, path, WEIGHT)
         assert "current_profile" not in context(stand)
-        assert "72.1" not in json.dumps(context(stand))
+        assert all(row.get("historical_profile") for row in context(stand)["history"]
+                   if row["role"] == "assistant")
 
 
 def test_absent_profile_and_cross_account_journal_and_history(stand):
