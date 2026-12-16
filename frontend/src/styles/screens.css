@@ -50,47 +50,6 @@
   flex-wrap: wrap;
 }
 
-.hero-visual {
-  min-width: 240px;
-  background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  flex-shrink: 0;
-}
-
-.hero-divider {
-  height: 1px;
-  background: var(--border);
-}
-
-.hero-line {
-  font-size: 13px;
-  color: var(--text-muted);
-}
-
-.hero-value {
-  font-size: 20px;
-  font-weight: 700;
-  margin-top: 2px;
-}
-
-.hero-value-sm {
-  font-size: 15px;
-  font-weight: 600;
-  margin-top: 2px;
-}
-
-.hero-plan {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--trainer);
-  margin-top: 2px;
-}
-
 .feature-icon {
   width: 40px;
   height: 40px;
@@ -131,29 +90,37 @@
   color: var(--text-muted);
 }
 
-.step-num {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-  background: var(--surface-subtle);
-  border: 1px solid var(--border);
+/* Акцентный блок про интеграцию с ВкусВилл. */
+.vkusvill-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 24px;
+  background: linear-gradient(135deg, var(--nutri-soft), var(--trainer-soft));
+  border-color: transparent;
+}
+
+.vkusvill-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 14px;
   display: grid;
   place-items: center;
-  font-size: 12px;
-  font-weight: 700;
-  margin-bottom: 12px;
+  flex-shrink: 0;
+  background: var(--surface);
+  color: var(--nutri);
+  box-shadow: var(--shadow-sm);
 }
 
-.step-title {
-  font-weight: 600;
-  font-size: 14px;
-  margin-bottom: 4px;
+.vkusvill-icon svg {
+  width: 22px;
+  height: 22px;
 }
 
-.step-text {
-  font-size: 13px;
-  color: var(--text-muted);
-  line-height: 1.5;
+/* Крупная кнопка для главного призыва к действию. */
+.btn-lg {
+  padding: 13px 22px;
+  font-size: 15px;
 }
 
 /* ── Чат ────────────────────────────────────────────────── */
@@ -431,6 +398,7 @@
   padding: 16px 24px;
   border-top: 1px solid var(--border);
   display: flex;
+  align-items: flex-end;
   gap: 12px;
   background: var(--surface);
   flex-shrink: 0;
@@ -443,9 +411,15 @@
   border-radius: var(--radius-sm);
   padding: 12px 16px;
   font-size: 14px;
+  line-height: 1.5;
+  font-family: inherit;
   outline: none;
   background: var(--bg);
   color: var(--text);
+  /* Авто-высота задаётся из JS; запрещаем ручной ресайз. */
+  resize: none;
+  max-height: 160px;
+  overflow-y: auto;
 }
 
 .chat-input:focus {
@@ -910,9 +884,6 @@
     align-items: flex-start;
     padding: 28px;
   }
-  .hero-visual {
-    width: 100%;
-  }
   .grid-2,
   .grid-3,
   .grid-4 {
@@ -920,6 +891,9 @@
   }
   .plan-editor-row {
     grid-template-columns: 1fr 1fr;
+  }
+  .form-row-4 {
+    grid-template-columns: repeat(2, 1fr);
   }
 }
 
@@ -969,7 +943,8 @@
     white-space: nowrap;
     flex-shrink: 0;
   }
-  .form-row {
+  .form-row,
+  .form-row-4 {
     grid-template-columns: 1fr;
   }
   .page-header {
@@ -980,5 +955,251 @@
   }
   .hero-card {
     padding: 22px;
+  }
+}
+
+/* ── Онбординг и баннер-приглашение ─────────────────────── */
+
+.onboarding-banner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+  overflow: hidden;
+  border-color: var(--trainer);
+  background: linear-gradient(135deg, var(--trainer-soft), var(--nutri-soft));
+  animation: onboarding-banner-in 0.35s ease;
+}
+
+@keyframes onboarding-banner-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.onboarding-banner-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 13px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  background: var(--surface);
+  color: var(--trainer);
+  box-shadow: var(--shadow-sm);
+}
+
+.onboarding-banner-body {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.onboarding-banner-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.onboarding-banner-text {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-top: 2px;
+  line-height: 1.5;
+}
+
+.onboarding-banner-actions {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+/* Полоса-таймер: показывает, что баннер уйдёт через 20 секунд. */
+.onboarding-banner-timer {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  width: 100%;
+  background: var(--trainer);
+  transform-origin: left;
+  animation: onboarding-timer 20s linear forwards;
+}
+
+@keyframes onboarding-timer {
+  from {
+    transform: scaleX(1);
+  }
+  to {
+    transform: scaleX(0);
+  }
+}
+
+/* Полноэкранное анимированное введение. */
+.onboarding-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--overlay);
+  animation: fadeIn 0.25s ease;
+}
+
+.onboarding-card {
+  width: 100%;
+  max-width: 460px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 32px 28px 24px;
+  box-shadow: var(--shadow-md);
+  animation: onboarding-card-in 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes onboarding-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.onboarding-progress {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 26px;
+}
+
+.onboarding-dot {
+  flex: 1;
+  height: 4px;
+  border-radius: 99px;
+  background: var(--surface-subtle);
+  transition: background 0.3s ease;
+}
+
+.onboarding-dot.active {
+  background: var(--trainer);
+}
+
+.onboarding-stage {
+  text-align: center;
+  animation: onboarding-step-in 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes onboarding-step-in {
+  from {
+    opacity: 0;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.onboarding-icon {
+  width: 68px;
+  height: 68px;
+  border-radius: 20px;
+  display: grid;
+  place-items: center;
+  margin: 0 auto 18px;
+  animation: onboarding-pop 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes onboarding-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+  60% {
+    transform: scale(1.08);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.onboarding-icon svg {
+  width: 30px;
+  height: 30px;
+}
+
+.onboarding-icon.accent-trainer {
+  background: var(--trainer-soft);
+  color: var(--trainer);
+}
+
+.onboarding-icon.accent-nutri {
+  background: var(--nutri-soft);
+  color: var(--nutri);
+}
+
+.onboarding-label {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-light);
+  margin-bottom: 8px;
+}
+
+.onboarding-title {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.onboarding-text {
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text-muted);
+  margin-top: 10px;
+}
+
+.onboarding-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 28px;
+}
+
+.onboarding-nav {
+  display: flex;
+  gap: 10px;
+}
+
+@media (max-width: 480px) {
+  .onboarding-card {
+    padding: 26px 20px 20px;
+  }
+  .onboarding-title {
+    font-size: 19px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .onboarding-banner,
+  .onboarding-banner-timer,
+  .onboarding-overlay,
+  .onboarding-card,
+  .onboarding-stage,
+  .onboarding-icon {
+    animation: none;
   }
 }

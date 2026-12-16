@@ -37,7 +37,8 @@ const ACTION_STATUS = {
   stale: "Предложение устарело",
 };
 const AGENT_LABEL = { trainer: "Тренер", nutri: "Нутрициолог" };
-const BASKET_URL = /^https:\/\/vkusvill\.ru\/mobile\?basket&share=[0-9]+(?![\s\S])/;
+const BASKET_URL =
+  /^https:\/\/vkusvill\.ru\/mobile\?basket&share=[0-9]+(?![\s\S])/;
 
 export default function Chat({ persona }) {
   usePageTitle(persona.screenTitle);
@@ -45,7 +46,6 @@ export default function Chat({ persona }) {
 
   const [dialogs, setDialogs] = useState([]);
   const [loadError, setLoadError] = useState(null);
-  const [connection, setConnection] = useState("ok");
   const [dialogId, setDialogId] = useState(() =>
     loadJSON(`chat.${persona.key}`, null),
   );
@@ -69,6 +69,7 @@ export default function Chat({ persona }) {
   const dialogRequest = useRef(0);
   const messagesBoxRef = useRef(null);
   const editTextareaRef = useRef(null);
+  const inputRef = useRef(null);
 
   useEffect(() => {
     dialogIdRef.current = dialogId;
@@ -80,6 +81,14 @@ export default function Chat({ persona }) {
     if (box) box.scrollTop = box.scrollHeight;
   }, [history, optimistic, historyError, loadError, dialogId]);
 
+  // Поле ввода растёт по вертикали под длинный промпт (до 160px).
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [input]);
+
   async function refreshDialogs() {
     const request = ++dialogRequest.current;
     try {
@@ -87,7 +96,6 @@ export default function Chat({ persona }) {
       if (request !== dialogRequest.current) return;
       setDialogs(list);
       setLoadError(null);
-      setConnection("ok");
 
       // Автовыбор: сохранённый диалог, иначе самый новый.
       if (!list.some((dialog) => dialog.id === dialogIdRef.current)) {
@@ -100,7 +108,6 @@ export default function Chat({ persona }) {
       if (request !== dialogRequest.current) return;
       setDialogs([]);
       setLoadError(error);
-      setConnection("down");
     }
   }
 
@@ -275,9 +282,17 @@ export default function Chat({ persona }) {
     const trimmed = content.trim();
     if (!trimmed) return;
     try {
-      const result = await api.updateMemory(dialogIdRef.current, item.id, trimmed);
+      const result = await api.updateMemory(
+        dialogIdRef.current,
+        item.id,
+        trimmed,
+      );
       if (result.status === "pending") setPanelTab("actions");
-      toastSuccess(result.status === "pending" ? "Подтвердите изменение в действиях" : "Запись памяти обновлена");
+      toastSuccess(
+        result.status === "pending"
+          ? "Подтвердите изменение в действиях"
+          : "Запись памяти обновлена",
+      );
       setEditingMemoryId(null);
       await loadPanel();
     } catch (error) {
@@ -289,7 +304,9 @@ export default function Chat({ persona }) {
     try {
       const result = await api.deleteMemory(dialogIdRef.current, item.id);
       if (result?.status === "pending") setPanelTab("actions");
-      toastSuccess(result ? "Подтвердите удаление в действиях" : "Запись удалена");
+      toastSuccess(
+        result ? "Подтвердите удаление в действиях" : "Запись удалена",
+      );
     } catch (error) {
       toastError(error);
     }
@@ -327,19 +344,30 @@ export default function Chat({ persona }) {
         />
         {message.agents?.length > 0 && (
           <div className="msg-time">
-            {message.agents.map((agent) => AGENT_LABEL[agent]).filter(Boolean).join(" · ")}
+            {message.agents
+              .map((agent) => AGENT_LABEL[agent])
+              .filter(Boolean)
+              .join(" · ")}
           </div>
         )}
         {message.sources?.length > 0 && (
           <div className="msg-sources">
             {message.sources.map((source, index) =>
               source.url?.startsWith("/api/sources/") ? (
-                <a className="tag-type" href={source.url} target="_blank" rel="noreferrer" key={index}>
+                <a
+                  className="tag-type"
+                  href={source.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  key={index}
+                >
                   {sourceLabel(source)}
                 </a>
               ) : (
-                <span className="tag-type" key={index}>{sourceLabel(source)}</span>
-              )
+                <span className="tag-type" key={index}>
+                  {sourceLabel(source)}
+                </span>
+              ),
             )}
           </div>
         )}
@@ -406,9 +434,7 @@ export default function Chat({ persona }) {
         <p
           style={{ fontSize: 14, color: "var(--text-muted)", lineHeight: 1.6 }}
         >
-          {loadError
-            ? loadError.message
-            : persona.welcome}
+          {loadError ? loadError.message : persona.welcome}
         </p>
         {loadError ? (
           <button className="btn btn-primary" type="button" onClick={retryAll}>
@@ -510,9 +536,14 @@ export default function Chat({ persona }) {
 
   function renderActionCard(action) {
     const isBasket = action.kind === "create_basket";
-    const basketUrl = isBasket && action.status === "confirmed" &&
-      typeof action.basket_url === "string" && action.basket_url.length <= 300 && BASKET_URL.test(action.basket_url)
-      ? action.basket_url : null;
+    const basketUrl =
+      isBasket &&
+      action.status === "confirmed" &&
+      typeof action.basket_url === "string" &&
+      action.basket_url.length <= 300 &&
+      BASKET_URL.test(action.basket_url)
+        ? action.basket_url
+        : null;
     const deciding = decidingActions.has(action.id);
     return (
       <div className="action-card" key={action.id}>
@@ -526,13 +557,17 @@ export default function Chat({ persona }) {
         >
           <div className="action-title">{action.title}</div>
           {action.is_demo && <span className="demo-tag">демо</span>}
-          {action.kind === "create_order" && <span className="demo-tag">Симуляция</span>}
+          {action.kind === "create_order" && (
+            <span className="demo-tag">Симуляция</span>
+          )}
         </div>
         <div className="action-desc">{action.description}</div>
         {isBasket && action.basket_items?.length > 0 && (
           <ul className="basket-items">
             {action.basket_items.map((item) => (
-              <li key={item.product_id}>{item.name} · {item.grams} г</li>
+              <li key={item.product_id}>
+                {item.name} · {item.grams} г
+              </li>
             ))}
           </ul>
         )}
@@ -572,7 +607,12 @@ export default function Chat({ persona }) {
         )}
         {basketUrl && (
           <div className="action-buttons">
-            <a className="btn btn-primary btn-sm" href={basketUrl} target="_blank" rel="noopener noreferrer">
+            <a
+              className="btn btn-primary btn-sm"
+              href={basketUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
               Открыть корзину ВкусВилла
             </a>
           </div>
@@ -651,12 +691,6 @@ export default function Chat({ persona }) {
                   </option>
                 ))}
               </select>
-              <span
-                className={`agent-pill ${connection === "ok" ? "pill-ok" : "pill-warning"}`}
-              >
-                <span className="dot" />
-                {connection === "ok" ? "В сети" : "Нет связи"}
-              </span>
               <button
                 className="btn btn-outline btn-sm"
                 type="button"
@@ -708,15 +742,23 @@ export default function Chat({ persona }) {
           )}
 
           <div className="chat-input-bar">
-            <input
+            <textarea
+              ref={inputRef}
               className="chat-input"
-              type="text"
+              rows={1}
               maxLength={4000}
               placeholder={persona.placeholder}
               value={input}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.isComposing) sendMessage();
+                if (
+                  event.key === "Enter" &&
+                  !event.shiftKey &&
+                  !event.isComposing
+                ) {
+                  event.preventDefault();
+                  sendMessage();
+                }
               }}
             />
             <button
