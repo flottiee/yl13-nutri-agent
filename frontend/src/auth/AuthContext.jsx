@@ -1,4 +1,11 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { setCsrfToken } from "../api.js";
 import { authApi } from "./authApi.js";
@@ -57,10 +64,17 @@ export function AuthProvider({ children }) {
   }
 
   return (
-    <AuthContext.Provider value={{
-      user, isAuthenticated: Boolean(user), loading, error, refresh,
-      login: authApi.login, logout,
-    }}>
+    <AuthContext.Provider
+      value={{
+        user,
+        isAuthenticated: Boolean(user),
+        loading,
+        error,
+        refresh,
+        login: authApi.login,
+        logout,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

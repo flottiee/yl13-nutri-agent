@@ -26,19 +26,30 @@ function RequireAuth({ children }) {
   if (!isAuthenticated) {
     return <Navigate to="/login" state={{ from: location.pathname }} replace />;
   }
-  if (accountError) return (
-    <div className="backend-banner" role="alert">
-      <span>{accountError.message}</span>
-      <button className="btn btn-outline btn-sm" type="button" onClick={retryAccount}>
-        Загрузить данные снова
-      </button>
-    </div>
-  );
+  if (accountError)
+    return (
+      <div className="backend-banner" role="alert">
+        <span>{accountError.message}</span>
+        <button
+          className="btn btn-outline btn-sm"
+          type="button"
+          onClick={retryAccount}
+        >
+          Загрузить данные снова
+        </button>
+      </div>
+    );
   if (!accountReady) return <p role="status">Загружаем данные аккаунта…</p>;
   return children;
 }
 
-const returnPaths = new Set(["/trainer", "/nutri", "/combined", "/progress", "/profile"]);
+const returnPaths = new Set([
+  "/trainer",
+  "/nutri",
+  "/combined",
+  "/progress",
+  "/profile",
+]);
 
 function Entry() {
   const { isAuthenticated, loading } = useAuth();
@@ -47,7 +58,12 @@ function Entry() {
     if (!loading) sessionStorage.removeItem("nutri.login-return");
   }, [loading]);
   if (loading) return <p role="status">Проверяем сессию…</p>;
-  return <Navigate to={isAuthenticated && returnPaths.has(target) ? target : "/home"} replace />;
+  return (
+    <Navigate
+      to={isAuthenticated && returnPaths.has(target) ? target : "/home"}
+      replace
+    />
+  );
 }
 
 export default function App() {
@@ -73,7 +89,11 @@ export default function App() {
         {error && (
           <div className="backend-banner" role="alert">
             <span>{error.message}</span>
-            <button type="button" className="btn btn-outline btn-sm" onClick={refresh}>
+            <button
+              type="button"
+              className="btn btn-outline btn-sm"
+              onClick={refresh}
+            >
               Проверить сессию
             </button>
           </div>
@@ -99,9 +119,14 @@ export default function App() {
                 </RequireAuth>
               }
             />
-            <Route path="/combined" element={
-              <RequireAuth><Chat key="combined" persona={PERSONAS.combined} /></RequireAuth>
-            } />
+            <Route
+              path="/combined"
+              element={
+                <RequireAuth>
+                  <Chat key="combined" persona={PERSONAS.combined} />
+                </RequireAuth>
+              }
+            />
             <Route
               path="/progress"
               element={

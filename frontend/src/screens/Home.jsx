@@ -1,68 +1,14 @@
-/** Экран «Главная»: назначение сервиса, возможности и фокус дня. */
+/** Экран «Главная»: суть сервиса, интеграция с ВкусВилл и переходы в чаты. */
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
-import { useApp } from "../AppContext.jsx";
 import { useAuth } from "../auth/AuthContext.jsx";
 import { usePageTitle } from "../lib/usePageTitle.js";
-import {
-  hasNutrition,
-  hasPlan,
-  macroGrams,
-  todayPlanEntry,
-} from "../store/profile.js";
-import { formatNumber, formatWeight } from "../lib/format.js";
 import { Icon, ICONS } from "../ui/Icons.jsx";
+import Onboarding from "../components/Onboarding.jsx";
 
-function heroVisual(profile) {
-  const nutritionReady = hasNutrition(profile);
-  const planReady = hasPlan(profile);
-  const grams = nutritionReady ? macroGrams(profile) : null;
-  const plan = planReady ? todayPlanEntry(profile) : null;
-  const weight = (value) =>
-    value != null && Number.isFinite(Number(value)) ? formatWeight(value) : "—";
-
-  return (
-    <div className="hero-visual">
-      <div className="label">Ваш фокус сегодня</div>
-      <div>
-        <div className="hero-line">Текущий вес / Цель</div>
-        <div className="hero-value tabular">
-          {weight(profile.weight)} → {weight(profile.targetWeight)}
-        </div>
-      </div>
-      <div className="hero-divider" />
-      <div>
-        <div className="hero-line">Ориентир КБЖУ</div>
-        {nutritionReady ? (
-          <>
-            <div className="hero-value-sm tabular">
-              {formatNumber(profile.calories)} ккал · Б{profile.proteinPct} / Ж
-              {profile.fatPct} / У{profile.carbsPct}
-            </div>
-            <div className="hero-line">
-              ≈ {grams.protein} / {grams.fat} / {grams.carbs} г
-            </div>
-          </>
-        ) : (
-          <div className="hero-line">
-            Появится после согласования с нутрициологом
-          </div>
-        )}
-      </div>
-      <div className="hero-divider" />
-      <div>
-        <div className="hero-line">По плану сегодня</div>
-        <div className="hero-plan">
-          {plan
-            ? plan.title
-            : planReady
-              ? "План на сегодня не задан — добавьте его в профиле"
-              : "Появится после согласования с тренером"}
-        </div>
-      </div>
-    </div>
-  );
-}
+// Ключ в localStorage: знакомство пройдено — больше не показываем.
+const TOUR_DONE_KEY = "aura.onboarding.done";
 
 function featureCard(icon, iconStyle, title, text, route, navigate) {
   return (
@@ -87,148 +33,168 @@ function featureCard(icon, iconStyle, title, text, route, navigate) {
 export default function Home() {
   usePageTitle("Главная");
   const navigate = useNavigate();
-  const { profile } = useApp();
   const { isAuthenticated } = useAuth();
+  const [bannerOpen, setBannerOpen] = useState(false);
+  const [tourOpen, setTourOpen] = useState(false);
+
+  // Авторизованному пользователю на 20 секунд показываем приглашение
+  // познакомиться с сервисом; затем баннер исчезает сам.
+  useEffect(() => {
+    if (!isAuthenticated || localStorage.getItem(TOUR_DONE_KEY) === "true") {
+      return undefined;
+    }
+    setBannerOpen(true);
+    const timer = setTimeout(() => setBannerOpen(false), 20000);
+    return () => clearTimeout(timer);
+  }, [isAuthenticated]);
+
+  function startTour() {
+    setBannerOpen(false);
+    setTourOpen(true);
+  }
+
+  function closeTour() {
+    localStorage.setItem(TOUR_DONE_KEY, "true");
+    setTourOpen(false);
+  }
 
   return (
     <div className="screen">
+      {bannerOpen && (
+        <div
+          className="card onboarding-banner"
+          role="region"
+          aria-label="Знакомство с сервисом"
+        >
+          <div className="onboarding-banner-icon">
+            <Icon paths={ICONS.sparkle} size={22} />
+          </div>
+          <div className="onboarding-banner-body">
+            <div className="onboarding-banner-title">Впервые здесь?</div>
+            <p className="onboarding-banner-text">
+              Посмотрите короткое знакомство — за 5 шагов покажем, что для чего.
+            </p>
+          </div>
+          <div className="onboarding-banner-actions">
+            <button
+              className="btn btn-outline btn-sm"
+              type="button"
+              onClick={() => setBannerOpen(false)}
+            >
+              Не сейчас
+            </button>
+            <button
+              className="btn btn-primary btn-sm"
+              type="button"
+              onClick={startTour}
+            >
+              Показать знакомство
+            </button>
+          </div>
+          <span className="onboarding-banner-timer" aria-hidden="true" />
+        </div>
+      )}
       {!isAuthenticated && (
         <div className="card guest-banner">
           <div>
-            <div className="guest-banner-title">
-              Войдите, чтобы открыть все разделы
-            </div>
+            <div className="guest-banner-title">Войдите, чтобы начать</div>
             <p className="guest-banner-text">
-              Чаты с AI-тренером и нутрициологом, трекинг прогресса и профиль
-              доступны после входа в аккаунт.
+              Командный чат, тренер, нутрициолог и прогресс — после входа в
+              аккаунт.
             </p>
           </div>
           <Link className="btn btn-primary" to="/login">
-            Войти или создать аккаунт
+            Войти
           </Link>
         </div>
       )}
+
       <div className="hero-card">
         <div>
           <div className="hero-tag">
             <span className="dot" style={{ color: "var(--nutri)" }} />
-            AI-Нутрициолог + Персональный Тренер
+            AI-тренер + AI-нутрициолог
           </div>
           <h1 className="hero-title">
-            Умное ведение формы и питания без рутины
+            План тренировок, рацион и корзина ВкусВилл — за один разговор
           </h1>
           <p className="hero-desc">
-            AURA Fit объединяет двух специализированных AI-наставников в одном
-            минималистичном пространстве. Сервис создан, чтобы вы достигали
-            спортивной цели системно: получали точные планы тренировок,{" "}
-            фиксировали реальный прогресс и держали баланс питания — без
-            утомительного взвешивания каждого блюда.
+            Опишите цель — AI составит совместный план и соберёт продукты в
+            корзину со ссылкой на покупку.
           </p>
           <div className="hero-actions">
             <button
-              className="btn btn-primary"
+              className="btn btn-primary btn-lg"
+              onClick={() => navigate("/combined")}
+            >
+              <Icon paths={ICONS.sparkle} size={18} />
+              Открыть командный чат
+            </button>
+            <button
+              className="btn btn-outline"
               onClick={() => navigate("/trainer")}
             >
-              Написать тренеру
+              Тренировки
             </button>
             <button
               className="btn btn-outline"
               onClick={() => navigate("/nutri")}
             >
-              Спросить нутрициолога
+              Питание
             </button>
           </div>
         </div>
-        {heroVisual(profile)}
       </div>
 
-      <div>
-        <div
-          style={{
-            marginBottom: 14,
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "baseline",
-            flexWrap: "wrap",
-            gap: 8,
-          }}
-        >
-          <h2 className="section-title">Возможности платформы</h2>
-          <span className="state-note">
-            Нажмите на карточку, чтобы перейти в раздел
-          </span>
+      <div className="card vkusvill-card">
+        <div className="vkusvill-icon">
+          <Icon paths={ICONS.cart} size={22} />
         </div>
-        <div className="grid-2" style={{ marginBottom: 24 }}>
-          {featureCard(
-            ICONS.trainer,
-            { background: "var(--trainer-soft)", color: "var(--trainer)" },
-            "Отдельный чат с AI-тренером",
-            "Подбирает упражнения под ваше оборудование, корректирует рабочие веса на основе прошлых тренировок, " +
-              "отвечает по технике и адаптирует нагрузку под самочувствие.",
-            "/trainer",
-            navigate,
-          )}
-          {featureCard(
-            ICONS.nutri,
-            { background: "var(--nutri-soft)", color: "var(--nutri)" },
-            "Отдельный чат с AI-нутрициологом",
-            "Помогает выстроить здоровый рацион и выбрать блюда в кафе или дома. Вы ориентируетесь на целевое " +
-              "соотношение КБЖУ без необходимости записывать каждый перекус.",
-            "/nutri",
-            navigate,
-          )}
-          {featureCard(
-            ICONS.chart,
-            null,
-            "Трекинг прогресса тренировок",
-            "Чистый журнал силовых и кардио-результатов: фиксируйте взятый вес, количество повторений или " +
-              "пройденную дистанцию бега и наблюдайте рост на минималистичных графиках.",
-            "/progress",
-            navigate,
-          )}
-          {featureCard(
-            ICONS.user,
-            null,
-            "Профиль цели и баланса КБЖУ",
-            "Все ключевые ориентиры в одном месте: текущий вес, ваша главная цель, актуальная программа " +
-              "тренировок по дням и персональная пропорция белков, жиров и углеводов.",
-            "/profile",
-            navigate,
-          )}
+        <div>
+          <div className="feature-title">Интеграция с ВкусВилл</div>
+          <p className="feature-text">
+            AI подбирает реальные продукты и граммовки, а сервис собирает
+            готовую корзину — останется подтвердить и перейти по ссылке.
+          </p>
         </div>
       </div>
 
-      <div className="card">
-        <div className="label" style={{ marginBottom: 16 }}>
-          Как устроена работа в сервисе
-        </div>
-        <div className="grid-3">
-          <div>
-            <div className="step-num">1</div>
-            <div className="step-title">Задайте цель в профиле</div>
-            <p className="step-text">
-              Укажите текущий вес и желаемый результат — сервис рассчитает
-              ориентир КБЖУ и план недели.
-            </p>
-          </div>
-          <div>
-            <div className="step-num">2</div>
-            <div className="step-title">Советуйтесь с AI-экспертами</div>
-            <p className="step-text">
-              У тренера и нутрициолога отдельные чаты: задавайте вопросы о
-              тренировках и рационе в подходящем разделе.
-            </p>
-          </div>
-          <div>
-            <div className="step-num">3</div>
-            <div className="step-title">Фиксируйте результаты</div>
-            <p className="step-text">
-              Записывайте веса, повторы и километры во вкладке «Прогресс», чтобы
-              видеть динамику и растить нагрузку.
-            </p>
-          </div>
-        </div>
+      <div className="grid-2">
+        {featureCard(
+          ICONS.trainer,
+          { background: "var(--trainer-soft)", color: "var(--trainer)" },
+          "Тренировки",
+          "Программа, техника и рабочие веса под ваше оборудование.",
+          "/trainer",
+          navigate,
+        )}
+        {featureCard(
+          ICONS.nutri,
+          { background: "var(--nutri-soft)", color: "var(--nutri)" },
+          "Питание",
+          "Рацион и баланс КБЖУ без подсчёта каждой крошки.",
+          "/nutri",
+          navigate,
+        )}
+        {featureCard(
+          ICONS.chart,
+          null,
+          "Прогресс",
+          "Журнал весов, повторов и дистанций с наглядным графиком.",
+          "/progress",
+          navigate,
+        )}
+        {featureCard(
+          ICONS.user,
+          null,
+          "Профиль",
+          "Цель, вес и ориентир КБЖУ — основа персональных планов.",
+          "/profile",
+          navigate,
+        )}
       </div>
+
+      {tourOpen && <Onboarding onClose={closeTour} />}
     </div>
   );
 }
