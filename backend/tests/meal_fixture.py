@@ -1,5 +1,4 @@
 import json
-import re
 
 
 def meal_reply(answer="Меню на день.", *, meals=3, ingredients=None):
@@ -19,7 +18,5 @@ def as_meal_reply(body, content):
     schema = body.get("response_format", {}).get("json_schema", {})
     if schema.get("name") != "meal_basket_plan" or content.startswith('{"answer"'):
         return content
-    meals = int(re.search(
-        r"В menu ровно (\d+) дней и (\d+) приёма", body["messages"][0]["content"],
-    )[2])
+    meals = schema["schema"]["$defs"]["MealTemplate"]["properties"]["meals"]["minItems"]
     return meal_reply(content, meals=meals)

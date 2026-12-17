@@ -1184,6 +1184,15 @@
   gap: 10px;
 }
 
+/* Кнопки подтверждения распознанных данных в чате знакомства. */
+.onboarding-confirm {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-self: flex-start;
+  margin-top: -6px;
+}
+
 @media (max-width: 480px) {
   .onboarding-card {
     padding: 26px 20px 20px;

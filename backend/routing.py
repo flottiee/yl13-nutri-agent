@@ -7,11 +7,32 @@ from rag.agent import detect_modes, detect_topic
 
 from .personalization import PROGRESS, WEIGHT_GOAL
 from .schemas import AgentName, PersonaName
+from .reference_answers import BENCH_PRESS
+
+
+# Split only coordinated commands with their own verb. Names and ingredients may contain «и».
+COMMAND_BOUNDARY = re.compile(
+    r"(?:[;\n]+|[,.]?\s+(?:и\s+затем|а\s+затем|а\s+также|и|затем)\s+)"
+    r"(?=(?:запомни|сохрани\s+в\s+память|найди|поищи|составь|объясни|посоветуй|"
+    r"рассчитай|собери\s+корзину|добавь)\b)", re.I,
+)
+MEMORY_COMMAND = re.compile(r"^(?:запомни|сохрани\s+в\s+память)\b", re.I)
+CATALOGUE_SEARCH = re.compile(r"^(?:найди|поищи)\b", re.I)
+CATALOGUE_WRITE = re.compile(r"^(?:собери\s+корзину|добавь|закажи)\b", re.I)
+
+
+def split_execution(query):
+    commands = COMMAND_BOUNDARY.split(query, maxsplit=1)
+    if len(commands) != 2:
+        return None
+    if any((MEMORY_COMMAND.match(command) or CATALOGUE_SEARCH.match(command)) for command in commands):
+        return tuple(command.strip() for command in commands)
+    return None
 
 
 TRAINING = re.compile(
     r"\b(?:тренир|тренинг|упражнен|нагрузк|восстановлен|разминк|растяжк|"
-    r"кардио|бег|воркаут|присед|подтягиван|отжиман|силов|заняти|"
+    r"кардио|бег|воркаут|жим\w*\b|присед|подтягиван|отжиман|силов|заняти|"
     r"физическ\w*\s+активност)"
 )
 NUTRITION = re.compile(
@@ -95,7 +116,9 @@ def select_route(query: str, persona: PersonaName | None, history: list[dict]) -
                 previous = Route(tuple(item["agents"]), previous.search_query)
     route = route_request(query, previous)
     agents = route.agents or (("nutri",) if PROFILE_QUERY.search(query) else ())
-    if persona in ("trainer", "nutri"):
+    if BENCH_PRESS.search(query) and len(agents) <= 1:
+        agents = ("trainer",)
+    elif persona in ("trainer", "nutri"):
         if len(agents) == 2:
             agents = (persona, "nutri" if persona == "trainer" else "trainer")
         else:

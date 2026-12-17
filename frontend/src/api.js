@@ -108,7 +108,11 @@ export const api = {
   sendMessage: (dialogId, message) =>
     request(`/api/dialogs/${dialogId}/messages`, {
       method: "POST",
-      body: { message },
+      body: {
+        message,
+        orchestrated: true,
+        timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+      },
       timeoutMs: 45_000,
     }),
 

@@ -5,7 +5,7 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StringConstr
 
 ProductID = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_-]{1,48}$")]
 ProductName = Annotated[
-    str, StringConstraints(min_length=1, max_length=80, pattern=r"^[\w ()-]+$")
+    str, StringConstraints(min_length=1, max_length=80, pattern=r"^[\w ().,%-]+$")
 ]
 BasketURL = Annotated[
     str, StringConstraints(max_length=300, pattern=r"^https://vkusvill\.ru/mobile\?basket&share=[0-9]+$")
@@ -34,6 +34,8 @@ class Product(Result):
 class BasketProduct(Result):
     product: Product | None
     package_grams: float | None = Field(gt=0)
+    nutrition_per_100g: Annotated[tuple[float, float, float, float], BeforeValidator(tuple)] | None = Field(
+        default=None, exclude_if=lambda value: value is None)
     sold_by_weight: bool = Field(default=False, exclude_if=lambda value: not value)
 
 

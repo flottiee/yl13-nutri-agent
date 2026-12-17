@@ -15,6 +15,7 @@ from backend.schemas import ActionProposal
 from backend.tests import catalogue_fixture as catalogue
 from backend.tests.browser import sign_in, signed_client
 from backend.tests.meal_fixture import as_meal_reply
+from backend.tests.memory_fixture import explicit_note, is_memory_request
 from rag.agent import TrainerNutritionistAgent
 
 
@@ -29,6 +30,8 @@ class Index:
 def team(monkeypatch, tmp_path):
     llm = Mock()
     def model(messages, **kwargs):
+        if is_memory_request(kwargs):
+            return explicit_note(messages)
         answer = "Занятия дома по вторникам." if "Ты тренер." in messages[0]["content"] else "Меню на день."
         return as_meal_reply({"messages": messages, **kwargs}, answer)
 
@@ -446,7 +449,6 @@ def test_parallel_contexts_on_shared_worker(team):
         assert release.wait(5)
         return "План на завтра."
 
-    team.trainer.llm.complete.side_effect = delayed
     team.trainer.retriever.search = Mock(wraps=team.trainer.retriever.search)
     with signed_client(main.create_app()) as client, ThreadPoolExecutor(1) as pool:
         a = dialog(client)
@@ -461,6 +463,8 @@ def test_parallel_contexts_on_shared_worker(team):
         message(client, b, "Запомни: маркерБ")
         decide(client, b, client.get(b + "/actions").json()[0])
         message(client, b, "Привет, маркерБ")
+        team.trainer.llm.complete.reset_mock()
+        team.trainer.llm.complete.side_effect = delayed
         query_a = {"message":"План тренировок дома Альфа"}
         query_b = {"message":"План тренировок дома Бета"}
         first = pool.submit(client.post, a + "/messages", json=query_a, headers=headers_a)

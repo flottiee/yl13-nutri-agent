@@ -21,7 +21,7 @@ from .auth import router as auth_router
 from .chat import CHAT_ERRORS, ProviderResponseError, chat_event, remaining_chat_time, run_chat
 from .config import load_settings
 from .dialogs import router as dialogs_router
-from .llm_response import checked_message
+from .llm_response import IncompleteResponseError, checked_message
 from .personalization import load_personal_context
 from .products import ProductClient
 from .schemas import ChatRequest, ChatResponse, HealthResponse
@@ -37,6 +37,12 @@ class BoundedChatClient(OpenAIChatClient):
         chat_event("llm_started")
         try:
             return super().complete(messages, **kwargs)
+        except IncompleteResponseError as error:
+            reason = error.finish_reason
+            chat_event("llm_incomplete", reason=reason if reason in (
+                "length", "content_filter", "tool_calls", "function_call",
+            ) else "other")
+            raise ProviderResponseError() from None
         except (AttributeError, TypeError, ValueError):
             raise ProviderResponseError() from None
         finally:

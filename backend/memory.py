@@ -1,12 +1,32 @@
-"""Recognize preference slots that can be updated without guessing a conflict."""
+"""Keys for legacy and confirmed memory, plus bounded history retrieval."""
 import re
 import unicodedata
+from typing import Literal
 
 
 FACT = re.compile(
-    r"^(?:запомни[,: ]+(.+)|((?:я предпочитаю|предпочитаю|я не ем|не ем|тренируюсь)\b.{2,}))$",
+    r"^(?:пожалуйста[, ]+)?(?:запомни(?:те)?|сохрани(?:те)?\s+в\s+память)\b.*$",
     re.I | re.S,
 )
+FACT_SIGNAL = re.compile(
+    r"(?:^|[.!;]\s*)(?:я\s+)?(?:моя\s+(?:новая\s+|текущая\s+)?цель|"
+    r"хочу\s+(?:пожать|поднять|пробежать|похудеть|набрать|снизить)|"
+    r"умею|не могу|не ем|предпочитаю|избегаю|тренируюсь|занимаюсь|"
+    r"пожал[аи]?|пробежал[аи]?|присел[аи]?|подтянул(?:ся|ась)|вешу|мой (?:вес|рост)|"
+    r"мне (?:нрав[ия]тся|удобно|подходит|нельзя)|не люблю|люблю|ем только|не переношу|"
+    r"у меня (?:дома|нет|есть|только|гантели|штанга|турник)\b|"
+    r"(?:сегодня|вчера)\s+(?:я\s+)?(?:пожал|пробежал|сделал)\w*)\b",
+    re.I,
+)
+REPORTED_WORKOUT = re.compile(
+    r"\b(?:пожал[аи]?|пробежал[аи]?|присел[аи]?|подтянул(?:ся|ась)|сделал[аи]?)\b"
+    r".{0,80}\d+(?:[.,]\d+)?\s*(?:кг|км|подход\w*|повтор\w*)\b", re.I,
+)
+CONSULT_REQUEST = re.compile(
+    r"\?|\b(?:составь|подскажи|рассчитай|порекомендуй|подбери|посоветуй|закажи|найди|покажи|"
+    r"напомни|обнови рацион|собери корзину)\b", re.I,
+)
+MemoryKind = Literal["goal", "preference", "restriction", "stable_fact"]
 MEMORY_RECALL = re.compile(
     r"^\s*(?:что (?:ты )?помнишь обо мне|что (?:у меня |ты сохранил\w* )?в памяти|"
     r"покажи (?:мои )?(?:записи памяти|сохран[её]нн\w* предпочтения)|"
@@ -32,7 +52,7 @@ FIRST_EXCHANGE = re.compile(r"\b(?:перв\w*\s+(?:сообщени\w*|отве
 RECALL_FILLER = {
     "напомни", "расскажи", "говорил", "говорила", "сказал", "сказала", "предлагал",
     "советовал", "раньше", "ранее", "ранний", "предыдущий", "сообщение", "ответ", "мне",
-    "почему", "именно", "выше", "когда",
+    "почему", "именно", "выше", "когда", "запомни", "сохрани",
 }
 # Map only common case variants with unambiguous product meanings.
 FOOD_FORMS = {
@@ -62,6 +82,18 @@ def fact_key(content):
     return "text", fact_text(content)
 
 
+def memory_key(content, kind=None, subject=None):
+    legacy = fact_key(content)
+    if kind is None or not subject:
+        return legacy
+    category, field = legacy
+    if kind == "stable_fact" and category == "profile" and field != "goal":
+        return legacy
+    if kind == "preference" and category in {"training_time", "meal_time", "food_choice"}:
+        return legacy
+    return kind, fact_text(subject)
+
+
 def reference_terms(query):
     return {word[:6] for word in fact_text(query).split() if len(word) >= 5 and word not in RECALL_FILLER}
 
@@ -75,9 +107,10 @@ def select_facts(items, query, topic=None, profile=None, limit=20):
     slots = {"food_choice", "meal_time"} if topic == "nutri" else {"training_time"} if topic == "trainer" else set()
     candidates = []
     for item in items:
-        slot, attribute = fact_key(item.content)
+        slot, attribute = memory_key(item.content, item.kind, item.subject)
         if slot == "profile" and getattr(profile, attribute, None) not in (None, ""):
             continue
-        candidates.append((-reference_score(terms, item.content), slot not in slots, item.content))
+        priority = slot in slots or slot in {"goal", "restriction"}
+        candidates.append((-reference_score(terms, item.content), not priority, item.content))
     candidates.sort(key=lambda row: row[:2])
     return [row[2] for row in candidates[:limit]]

@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime, timedelta
 from unittest.mock import Mock
 
@@ -7,6 +8,7 @@ from fastapi.testclient import TestClient
 
 from backend import chat, main
 from backend.tests.browser import load_account, sign_in
+from backend.tests.memory_fixture import memory_reply
 
 ORIGIN = "https://public.example"
 COOKIE = "__Host-nutri"
@@ -31,6 +33,10 @@ def browser(app):
 def test_public_access_and_isolation(agent, monkeypatch):
     monkeypatch.setenv("LLM_MODE", "live")
     monkeypatch.setenv("OPENAI_API_KEY", "fixture-key")
+    agent.respond.return_value.update(
+        memory_exchange=True,
+        memory_extraction=json.loads(memory_reply(content="тренировочный пример", quote="тренировочный пример")),
+    )
     with browser(main.create_app()) as owner, browser(main.create_app()) as other, \
             browser(main.create_app()) as guest:
         assert guest.get("/api/health").status_code == 200

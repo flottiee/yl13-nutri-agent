@@ -136,9 +136,17 @@ export function AppProvider({ children }) {
     [updateAccount],
   );
 
-  const addEntry = useCallback(
-    async (value) => {
-      const entry = await api.addJournalEntry(value);
+  const initializeProfile = useCallback(
+    async (profile) => {
+      const data = await api.importAccountData({ profile, journal: [] });
+      updateAccount(() => data);
+      return data.profile;
+    },
+    [updateAccount],
+  );
+
+  const applyJournalEntry = useCallback(
+    (entry) => {
       updateAccount((data) => ({
         ...data,
         journal: [
@@ -146,9 +154,17 @@ export function AppProvider({ children }) {
           ...data.journal.filter((item) => item.id !== entry.id),
         ].sort((a, b) => b.date.localeCompare(a.date)),
       }));
-      return entry;
     },
     [updateAccount],
+  );
+
+  const addEntry = useCallback(
+    async (value) => {
+      const entry = await api.addJournalEntry(value);
+      applyJournalEntry(entry);
+      return entry;
+    },
+    [applyJournalEntry],
   );
 
   const removeEntry = useCallback(
@@ -183,12 +199,15 @@ export function AppProvider({ children }) {
       sidebarCollapsed,
       toggleSidebar,
       profile: active?.data?.profile ?? EMPTY_PROFILE,
+      hasProfile: active?.data?.profile != null,
       journal: active?.data?.journal ?? EMPTY_JOURNAL,
       accountReady: Boolean(active?.data),
       accountError: active?.error,
       retryAccount,
       saveProfile,
+      initializeProfile,
       addEntry,
+      applyJournalEntry,
       removeEntry,
       backend,
       checkBackend,
@@ -201,7 +220,9 @@ export function AppProvider({ children }) {
       active,
       retryAccount,
       saveProfile,
+      initializeProfile,
       addEntry,
+      applyJournalEntry,
       removeEntry,
       backend,
       checkBackend,

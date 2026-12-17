@@ -19,7 +19,7 @@ from .models import BasketURL, Product
 
 DEFAULT_URL = "https://mcp.vkusvill.ru/mcp"
 NUMBER = r"\d+(?:[.,]\d+)?"
-NAME_ALLOWED = re.compile(r"[^\w ()-]+")
+NAME_ALLOWED = re.compile(r"[^\w ().,%-]+")
 CART_URL = TypeAdapter(BasketURL)
 CACHE_LIMIT = 512
 logger = logging.getLogger("catalogue.upstream")
@@ -40,9 +40,10 @@ class ProductInfo:
 
 
 def clean_name(raw, product_id) -> str:
-    """Название товара по шаблону контракта: буквы, цифры, пробел, скобки, дефис."""
+    """Сохраняет десятичные дроби и проценты жирности в названии."""
     text = html.unescape(str(raw or "")).replace("\xa0", " ")
     text = NAME_ALLOWED.sub(" ", text)
+    text = re.sub(r"(?<!\d)[,.]|[,.](?!\d)", " ", text)
     text = re.sub(r"\s+", " ", text).strip(" -")
     if len(text) > 80:
         text = text[:80].rstrip(" -(")

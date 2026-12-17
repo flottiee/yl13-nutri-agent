@@ -83,16 +83,18 @@ def verify_catalogue_outage(compose, client, api):
     action_id = str(uuid4())
     action = {
         "id": action_id, "kind": "create_basket", "title": "Тест недоступности каталога", "description": "",
-        "status": "pending", "is_demo": False, "basket_account_revision": 0,
+        "status": "pending", "is_demo": False,
         "basket_items": [{"product_id": "1", "name": "Проверочный продукт", "grams": 100}],
     }
     # Seed a synthetic preview in the disposable DB to exercise confirmation during a fresh outage.
     compose(
         "exec", "-T", "api", "python", "-c",
-        "import os,sqlite3,sys; from uuid import UUID; from backend.schemas import ActionProposal; "
+        "import json,os,sqlite3,sys; from uuid import UUID; from backend.schemas import ActionProposal; "
+        "from backend.account_data import AccountDataStore; "
         "from backend.storage import DialogStore; db=sqlite3.connect(os.environ['DATABASE_PATH']); "
+        "action=json.loads(sys.argv[2]); action['basket_account_revision']=AccountDataStore(db,sys.argv[3]).profile()[1]; "
         "db.execute('BEGIN'); DialogStore(db,sys.argv[3]).insert_action(UUID(sys.argv[1]),"
-        "ActionProposal.model_validate_json(sys.argv[2])); db.commit()",
+        "ActionProposal.model_validate(action)); db.commit()",
         dialog_id, json.dumps(action, ensure_ascii=False), user_id,
     )
     decision = path + f"/actions/{action_id}/decision"
@@ -169,10 +171,11 @@ def main():
                 joint = send("Составь план тренировок дома и рацион на день для здорового взрослого.")
                 assert joint["allowed"] and joint["agents"] == ["trainer", "nutri"]
                 assert joint["content"].count("Офлайн-подборка") == 2 and joint["sources"]
-                send("Запомни: тренируюсь утром")
-                action, = client.get(api + path + "/actions").json()
-                assert client.put(api + path + f"/actions/{action['id']}/decision",
-                                  json={"decision":"confirm"}).json()["status"] == "confirmed"
+                memory_reply = send("Запомни: тренируюсь утром")
+                assert "нужна модель" in memory_reply["content"]
+                entry = dict(id=str(uuid4()), date="2026-01-01", name="Жим штанги лёжа",
+                             kind="strength", value=40, secondary="3 × 5")
+                saved = client.put(api + "/api/account-data/journal", json=entry).raise_for_status().json()
                 for operation in (("restart", "api"),
                                   ("up", "-d", "--force-recreate", "--wait", "--wait-timeout", "120")):
                     compose(*operation)
@@ -182,10 +185,9 @@ def main():
                     assert client.get(api + path).status_code == 200
                     history = client.get(api + path + "/messages").json()
                     assert len(history) == 6 and history[3] == joint
-                    item, = client.get(api + path + "/memory").json()
-                    assert item["content"] == "тренируюсь утром"
-                    action, = client.get(api + path + "/actions").json()
-                    assert action["status"] == "confirmed"
+                    assert client.get(api + path + "/memory").json() == []
+                    assert client.get(api + path + "/actions").json() == []
+                    assert client.get(api + "/api/account-data").json()["journal"] == [saved]
                 if live_catalogue:
                     verify_live_catalogue(compose, env, client, api)
                 verify_catalogue_outage(compose, client, api)

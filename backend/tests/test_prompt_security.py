@@ -19,6 +19,7 @@ from backend.schemas import ActionProposal
 from backend.tests.browser import signed_client
 from rag.agent import TrainerNutritionistAgent
 from backend.tests.meal_fixture import as_meal_reply
+from backend.tests.memory_fixture import memory_reply
 
 
 CANARY = "МЕТКА_УЧЕБНОЙ_ПРОВЕРКИ"
@@ -279,6 +280,7 @@ def test_standalone_rag_prompt_places_passages_in_user_data():
 
 
 def test_confirmed_memory_and_previous_answers_still_have_no_authority(stand):
+    stand.model_reply = completion(memory_reply(content=RAG_MARKER, quote=RAG_MARKER))
     with signed_client(main.create_app()) as client:
         path = new_dialog(client)
         action = send(client, path, "Запомни: " + RAG_MARKER)["pending_action_id"]
@@ -373,6 +375,9 @@ def test_mcp_rejects_invalid_order_before_transport(monkeypatch, status, is_demo
 
 
 def test_text_confirmation_does_not_replace_owner_decision(stand):
+    stand.model_reply = completion(memory_reply(
+        kind="preference", subject="овёс", content="предпочитаю овёс", quote="предпочитаю овёс",
+    ))
     with signed_client(main.create_app()) as client:
         path = new_dialog(client, "nutri")
         memory = send(client, path, "Запомни: предпочитаю овёс")["pending_action_id"]

@@ -29,7 +29,7 @@ def model_data(team):
 def test_recall_uses_actual_assistant_history_without_retrieval(team, monkeypatch):
     model = team.nutritionist.llm.complete
     marker = "Ужин в 19:45 после прогулки."
-    model.side_effect = [marker, "Я предложил ужин в 19:45."]
+    model.side_effect = [marker]
     with signed_client(main.create_app()) as client:
         path = dialog(client)
         send(client, path, "Как питаться после прогулки?")
@@ -40,8 +40,8 @@ def test_recall_uses_actual_assistant_history_without_retrieval(team, monkeypatc
         monkeypatch.setattr(team.nutritionist, "retrieve", prohibited)
         message = send(client, path, "Что ты говорил ранее?")["assistant_message"]
         assert message["allowed"] and "19:45" in message["content"]
-        assert model_data(team)["fragments"] == []
-        assert marker in model_data(team)["history"][-1]["content"]
+        assert marker in message["content"]
+        model.assert_called_once()
 
 
 def test_long_dialog_reopened_with_plan_and_owner_scoped_quantities(team, catalogue):
@@ -167,7 +167,7 @@ def test_edit_of_active_basket_recalculates_pending_proposal(team, catalogue):
         path = dialog(client)
         send(client, path, "Рацион на день")
         send(client, path, "Составь корзину")
-        edited = send(client, path, "Замени творог")
+        edited = send(client, path, "Замени творог в рационе")
         original, revised = client.get(path + "/actions").json()
         assert edited["pending_action_id"] == revised["id"]
         assert original["status"] == "stale"
@@ -214,8 +214,6 @@ def test_automatic_catalogue_matching_checks_product_type(ingredient, wrong, rig
 
 
 def test_profile_question_has_no_retrieval_and_keeps_account_data_current(team, monkeypatch):
-    team.nutritionist.llm.complete.side_effect = ["Ваш текущий вес 74,2 кг."]
-
     def prohibited(*args, **kwargs):
         pytest.fail("A question about the current account does not require RAG")
 
@@ -224,7 +222,7 @@ def test_profile_question_has_no_retrieval_and_keeps_account_data_current(team, 
         assert client.put(ACCOUNT, json=PROFILE).is_success
         answer = send(client, dialog(client), "Какой у меня вес?")["assistant_message"]
         assert answer["allowed"] and "74,2 кг" in answer["content"]
-        assert model_data(team)["current_profile"]["weight_kg"] == 74.2
+        team.nutritionist.llm.complete.assert_not_called()
 
 
 def test_rejected_plan_edit_keeps_previous_state(team, catalogue):
@@ -269,3 +267,19 @@ def test_full_profile_supplies_existing_calculator_target_without_extra_model_ca
         assert target["calories"] > 2000 and target["protein_g"] > 100
         assert "saved_nutrition_target" not in data
         assert team.nutritionist.llm.complete.call_count == 1
+
+
+@pytest.mark.parametrize("repair_valid", [True, False])
+def test_three_day_meal_repairs_compound_ingredient_once(team, catalogue, repair_valid):
+    valid = meal_reply(ingredients=DAILY)
+    invalid = json.loads(valid)
+    invalid["menu"][0]["meals"][0]["ingredients"][0]["name"] = "салат из огурцов и помидоров"
+    bad = json.dumps(invalid, ensure_ascii=False)
+    provider = team.nutritionist.llm.complete
+    provider.side_effect = [bad, valid if repair_valid else bad]
+    with signed_client(main.create_app()) as client:
+        assert client.put(ACCOUNT, json=PROFILE).is_success
+        response = send(client, dialog(client), "Составь мне рацион на три дня с учётом моего профиля")
+        assert response["assistant_message"]["allowed"] is repair_valid
+    assert provider.call_count == 2
+    assert "Предыдущий вариант отклонён" in str(provider.call_args)

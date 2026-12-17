@@ -53,14 +53,18 @@ const returnPaths = new Set([
 
 function Entry() {
   const { isAuthenticated, loading } = useAuth();
+  const { accountReady, accountError, hasProfile } = useApp();
   const [target] = useState(() => sessionStorage.getItem("nutri.login-return"));
   useEffect(() => {
     if (!loading) sessionStorage.removeItem("nutri.login-return");
   }, [loading]);
   if (loading) return <p role="status">Проверяем сессию…</p>;
+  if (isAuthenticated && !accountReady && !accountError)
+    return <p role="status">Загружаем данные аккаунта…</p>;
+  const destination = hasProfile && returnPaths.has(target) ? target : "/combined";
   return (
     <Navigate
-      to={isAuthenticated && returnPaths.has(target) ? target : "/home"}
+      to={isAuthenticated ? destination : "/home"}
       replace
     />
   );
@@ -103,22 +107,8 @@ export default function App() {
             <Route path="/" element={<Entry />} />
             <Route path="/home" element={<Home />} />
             <Route path="/login" element={<Login />} />
-            <Route
-              path="/trainer"
-              element={
-                <RequireAuth>
-                  <Chat key="trainer" persona={PERSONAS.trainer} />
-                </RequireAuth>
-              }
-            />
-            <Route
-              path="/nutri"
-              element={
-                <RequireAuth>
-                  <Chat key="nutri" persona={PERSONAS.nutri} />
-                </RequireAuth>
-              }
-            />
+            <Route path="/trainer" element={<Navigate to="/combined" replace />} />
+            <Route path="/nutri" element={<Navigate to="/combined" replace />} />
             <Route
               path="/combined"
               element={

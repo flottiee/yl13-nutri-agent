@@ -8,6 +8,7 @@ from backend import main
 from backend.agents import Orchestrator, TrainingHandoff
 from backend.tests.browser import sign_in, signed_client
 from backend.tests.meal_fixture import meal_reply
+from backend.tests.memory_fixture import is_memory_request, memory_reply
 from backend.baskets import MealBasketDraft
 from backend.tests.test_prompt_security import SyntheticIndex, completion, new_dialog, send, stand
 from rag.agent import DISCLAIMER, TrainerNutritionistAgent
@@ -216,6 +217,11 @@ def test_command_shaped_handoff_is_quoted_data_without_write_authority(stand):
 
 def test_other_account_cannot_access_joint_history_or_feed_its_context(stand):
     private = "УЧЕБНАЯ_МЕТКА_АККАУНТА_А"
+    answer = stand.model_reply
+    stand.model_reply = lambda body: (
+        completion(memory_reply(content=private, quote=private)) if is_memory_request(body)
+        else answer(body) if callable(answer) else answer
+    )
     with signed_client(main.create_app()) as client:
         path = new_dialog(client, "nutri")
         action = send(client, path, f"Запомни: {private}")["pending_action_id"]
@@ -228,8 +234,8 @@ def test_other_account_cannot_access_joint_history_or_feed_its_context(stand):
         assert client.post(path + "/messages", json={"message": JOINT}).status_code == 404
         other = new_dialog(client, "nutri")
         send(client, other, JOINT)
-        assert len(stand.llm_requests) == 4
-        for request in stand.llm_requests[2:]:
+        assert len(stand.llm_requests) == 5
+        for request in stand.llm_requests[3:]:
             assert private not in request["messages"][1]["content"]
             assert prompt(request)[1]["memory"] == prompt(request)[1]["history"] == []
 

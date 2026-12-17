@@ -6,7 +6,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from .schemas import AccountData, JournalEntry, UserProfile
-from .storage import touch_account_revision
+from .storage import insert_journal_entry, touch_account_revision
 
 
 class AccountDataStore:
@@ -46,15 +46,7 @@ class AccountDataStore:
             )
 
     def _insert_journal(self, entry: JournalEntry) -> bool:
-        return bool(self.db.execute(
-            """INSERT INTO training_journal (user_id, id, date, payload)
-               SELECT ?, ?, ?, ? WHERE NOT EXISTS (
-                   SELECT 1 FROM deleted_journal_entries WHERE user_id = ? AND id = ?
-               )
-               ON CONFLICT(user_id, id) DO NOTHING""",
-            (self.user_id, str(entry.id), entry.date.isoformat(), entry.model_dump_json(),
-             self.user_id, str(entry.id)),
-        ).rowcount)
+        return insert_journal_entry(self.db, self.user_id, entry)
 
     def add_entry(self, entry: JournalEntry) -> JournalEntry:
         with self.db:

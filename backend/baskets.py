@@ -1,8 +1,11 @@
 import re
 import unicodedata
-from typing import Annotated
+from decimal import Decimal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
+
+from pydantic_core import PydanticCustomError
 
 from catalogue.models import BASKET_LIMIT, Product
 
@@ -11,7 +14,8 @@ MANUAL_BASKET = re.compile(r"^корзина\s*:\s*(.*)$", re.I | re.S)
 BASKET_WORD = re.compile(r"\bкорзин[уаыеой]+\b", re.I)
 BASKET_VERB = re.compile(r"\b(?:подбери|собери|подготовь|составь|сформируй|создай|сделай|добавь|нужна)\b", re.I)
 BASKET_EXCLUDE = re.compile(r"\b(?:без\s+корзин|не\s+(?:надо|нужно|подбирай|собирай|создавай|делай|добавляй|формируй))", re.I)
-MANUAL_SYNTAX = "Укажите продукты и массу в граммах, например «Корзина: овсяные хлопья 400 г; гречневая крупа 500 г»."
+MANUAL_SYNTAX = ("Укажите продукты с массой или числом упаковок, например "
+                 "«Корзина: яблоки 500 г; куриное филе 1,25 кг; две упаковки творога».")
 PACK_SIZE = re.compile(r"\s+[0-9]+\s+(?:г|кг|мл|л)$", re.I)
 PACK_MASS = re.compile(r"\s+([0-9]+)\s+(г|кг)$", re.I)
 
@@ -22,6 +26,27 @@ class Ingredient(BaseModel):
         strip_whitespace=True, min_length=2, max_length=80, pattern=r"^[\w ().,%+-]+$",
     )]
     grams: int = Field(ge=1)
+    basis: Literal["as_sold", "dry", "cooked"] = Field(default="as_sold", exclude_if=lambda value: value == "as_sold")
+    purchase_grams: int | None = Field(default=None, ge=1, le=5000, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def check_purchase_mass(self):
+        if re.search(r"\b(?:салат|рагу)\s+из\s+.+\s+и\s+", self.name, re.I):
+            raise PydanticCustomError("compound_ingredient", "Разложите составное блюдо на отдельные продукты")
+        if self.basis == "cooked" and self.purchase_grams is None:
+            raise PydanticCustomError("missing_purchase_grams", "Для приготовленной порции укажите массу сырого продукта")
+        return self
+
+    @property
+    def shopping_grams(self):
+        return self.purchase_grams or self.grams
+
+    def render(self):
+        if re.search(r"\b(?:салат|рагу)\s+из\s+.+\s+и\s+", self.name, re.I):
+            raise ValueError("Разложите составное блюдо на отдельные продукты")
+        if self.basis == "cooked":
+            return f"{self.name} — {self.grams} г готового, для покупки {self.shopping_grams} г"
+        return f"{self.name} — {self.grams} г" + (" сухого" if self.basis == "dry" else "")
 
 
 class Meal(BaseModel):
@@ -57,6 +82,7 @@ class MealBasketPlan(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     answer: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1200)]
     menu: list[MealDay] = Field(max_length=14)
+    target_kcal: float | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def check_days(self):
@@ -76,7 +102,7 @@ class MealBasketPlan(BaseModel):
                 for item in meal.ingredients:
                     name = normalized_name(item.name)
                     original, grams = totals.get(name, (item.name, 0))
-                    totals[name] = original, grams + item.grams * len(group.days)
+                    totals[name] = original, grams + item.shopping_grams * len(group.days)
         return [Ingredient(name=name, grams=grams) for name, grams in totals.values()]
 
     @property
@@ -98,7 +124,7 @@ class MealBasketPlan(BaseModel):
         preserved = [group.model_copy(update={"days": [d for d in group.days if d != day]})
                      for group in self.menu if group.days != [day]]
         menu = preserved + [new_group.model_copy(update={"days": [day]})]
-        return MealBasketPlan(answer=updated.answer, menu=menu)
+        return MealBasketPlan(answer=updated.answer, menu=menu, target_kcal=updated.target_kcal or self.target_kcal)
 
     def render(self):
         blocks = [self.answer]
@@ -107,13 +133,33 @@ class MealBasketPlan(BaseModel):
             label = "День" if len(group.days) == 1 else "Дни"
             meals = []
             for meal in group.meals:
-                portions = ", ".join(f"{item.name} — {item.grams} г" for item in meal.ingredients)
+                portions = ", ".join(item.render() for item in meal.ingredients)
                 meals.append(f"- {meal.title}: {portions}")
             blocks.append(f"**{label} {days}**\n" + "\n".join(meals))
         return "\n\n".join(blocks)
 
+    def nutrition_review(self, known):
+        lines = []
+        for group in self.menu:
+            ingredients = [item for meal in group.meals for item in meal.ingredients]
+            missing = sorted({item.name for item in ingredients if item.name not in known})
+            totals = [sum(known[item.name][index] * item.shopping_grams / 100
+                          for item in ingredients if item.name in known) for index in range(4)]
+            days = ", ".join(map(str, group.days))
+            if missing:
+                lines.append(f"- Дни {days}: неполные данные КБЖУ. Нет данных для: {', '.join(missing)}.")
+            else:
+                energy, protein, fat, carbs = totals
+                detail = f"{energy:.0f} ккал, Б {protein:.0f} г, Ж {fat:.0f} г, У {carbs:.0f} г"
+                if self.target_kcal:
+                    deviation = (energy / self.target_kcal - 1) * 100
+                    detail += f". Ориентир {self.target_kcal:.0f} ккал, отклонение {deviation:+.0f}%"
+                lines.append(f"- Дни {days}: {detail}.")
+        return ("Оценка КБЖУ по карточкам продуктов без учёта потерь при приготовлении. "
+                "Достаточность микронутриентов не оценивалась.\n" + "\n".join(lines))
+
     def prompt_menu(self):
-        return [[group.days, [[meal.title, [[part.name, part.grams] for part in meal.ingredients]]
+        return [[group.days, [[meal.title, [[part.name, part.grams, part.basis, part.purchase_grams] for part in meal.ingredients]]
                               for meal in group.meals]] for group in self.menu]
 
 
@@ -124,8 +170,8 @@ class MealPlanState(BaseModel):
     products: dict[str, list[Product]] = Field(default_factory=dict)
 
 
-NUMBERS = {"один": 1, "одну": 1, "одного": 1, "два": 2, "две": 2, "двух": 2, "три": 3,
-           "трёх": 3, "трех": 3, "четыре": 4, "пять": 5, "шесть": 6, "семь": 7,
+NUMBERS = {"один": 1, "одна": 1, "одну": 1, "одной": 1, "одного": 1, "два": 2, "две": 2, "двух": 2, "три": 3,
+           "трёх": 3, "трех": 3, "трое": 3, "четыре": 4, "пять": 5, "шесть": 6, "семь": 7,
            "восемь": 8, "девять": 9, "десять": 10, "две недели": 14}
 NUMBER = r"\d{1,3}|" + "|".join(NUMBERS)
 DAYS = re.compile(rf"\b({NUMBER})\s+(?:д(?:ень|ня|ней)|сут(?:ки|ок))\b", re.I)
@@ -186,20 +232,35 @@ def wants_basket(query):
     ))
 
 
-def manual_ingredients(text):
-    portions = text.split(";")
+QUANTITY = r"(?:\d{1,4}(?:[.,]\d{1,3})?|" + "|".join(NUMBERS) + r")"
+UNIT = r"(?:кг|килограмм\w*|г|грамм\w*|упаков\w*|штук\w*)"
+AMOUNT = re.compile(rf"(?<![\d.,])({QUANTITY})\s*({UNIT})\b", re.I)
+
+
+def parse_amount(match):
+    value, unit = match.groups()
+    value = Decimal(NUMBERS[value.lower()]) if value.lower() in NUMBERS else Decimal(value.replace(",", "."))
+    if unit.lower().startswith(("упаков", "штук")):
+        return (0, int(value)) if value == int(value) and 1 <= value <= 40 else None
+    mass = value * 1000 if unit.lower().startswith(("кг", "кило")) else value
+    return (int(mass), 0) if mass == int(mass) and 1 <= mass <= 2000 else None
+
+
+def manual_quantities(text):
+    portions = re.split(r"\s*(?:;|,(?=\s+)|\n|\s+и\s+(?=" + QUANTITY + r"\s*" + UNIT + r"\b))\s*", text, flags=re.I)
     if not 1 <= len(portions) <= BASKET_LIMIT:
         return []
-    ingredients = []
-    try:
-        for portion in portions:
-            match = re.fullmatch(r"(.+?)\s+(\d{1,4})\s*г", portion.strip(), re.I)
-            if not match or int(match[2]) > 2000:
-                return []
-            ingredients.append(Ingredient(name=match[1], grams=int(match[2])))
-    except ValidationError:
-        return []
-    return ingredients
+    rows = []
+    for portion in portions:
+        amounts = list(AMOUNT.finditer(portion))
+        if len(amounts) != 1 or not (quantity := parse_amount(amounts[0])):
+            return []
+        match = amounts[0]
+        before, after = portion[:match.start()].strip(), portion[match.end():].strip(" .")
+        if bool(before) == bool(after):
+            return []
+        rows.append((before or after, *quantity))
+    return rows
 
 
 def normalized_name(name):
@@ -208,7 +269,7 @@ def normalized_name(name):
 
 
 def search_term(name):
-    return PACK_SIZE.sub("", name).replace("%", "").strip() or name
+    return PACK_SIZE.sub("", name).strip() or name
 
 
 # Closed sets of food types and catalogue qualifiers for automatic selection.
@@ -256,7 +317,6 @@ FOOD_ALTERNATIVES = {
     "куриное филе": "филе грудки индейки без добавок",
     "гречневая крупа": "другой сорт гречневой крупы или бурый рис",
 }
-FLEXIBLE_FOOD = frozenset(FOOD_ALTERNATIVES) | {"рыба", "филе рыбы", "гречка", "овсянка"}
 
 EXCLUSION = re.compile(
     r"^\s*(?:замени|убери|исключи)\s+([а-яё]+)(?=\s*(?:[.!?]?$|на\b|в\b))", re.I,
@@ -300,6 +360,72 @@ def excluded_ingredient(query, name):
         if (group and any(group.fullmatch(part) for part in words)) or (group is None and word in words):
             return True
     return False
+
+
+PROCESSED = re.compile(r"\b(?:варень\w*|джем\w*|зефир\w*|йогурт\w*|сок\w*|напит\w*|морс\w*|"
+                       r"десерт\w*|сырок\w*|фарш\w*|котлет\w*|паниров\w*|маринад\w*|соус\w*|"
+                       r"со вкусом|с начинкой|с сахаром|с медом|с фруктами|с изюмом|с ягодами|наполнител\w*|ванил\w*|консерв\w*|гарнир\w*|закуск\w*|готов\w*|микс|смесь)\b")
+FAT_PERCENT = re.compile(r"(\d+(?:[.,]\d+)?)\s*%")
+PLAIN = re.compile(r"\b(?:обычн\w*|натуральн\w*|без добавок)\b")
+FORMS = {"яблок": "яблоки", "яблока": "яблоки", "яблоко": "яблоки", "творога": "творог",
+         "куриного": "куриное", "огурцов": "огурцы", "помидоров": "помидоры",
+         "батончики": "батончик", "батончиков": "батончик", "протеиновые": "протеиновый",
+         "рыбу": "рыба", "рыбы": "рыба", "рыбное": "рыба"}
+MATCH_FORMS = FORMS | {"томат": "помидоры", "томаты": "помидоры", "томатов": "помидоры",
+                       "груша": "груши", "груш": "груши", "груши": "груши",
+                       "быстрозамороженная": "замороженная", "быстрозамороженные": "замороженные"}
+RAW_GROUPS = re.compile(r"ягод|яблок|творог|кефир|треск|филе|греч|хлоп|овес|брокколи|помидор|томат|чечевиц|нут\b|черник|клубник|малин|груш")
+
+def shopping_name(name):
+    name = search_term(name)
+    return re.sub(r"[а-яё]+", lambda m: FORMS.get(m[0].lower(), m[0]), name, flags=re.I)
+
+
+def matching_name(name):
+    return " ".join(MATCH_FORMS.get(word, word) for word in normalized_name(name).split())
+
+
+def alternate_search_term(name):
+    term = normalized_name(name)
+    if term == "филе трески":
+        return "треска"
+    if re.search(r"\bзамороженн\w*\b", term):
+        return re.sub(r"\bзамороженн\w*\b", "", term).strip()
+    return None
+
+
+def suitable_product(name, label):
+    wanted = normalized_name(PLAIN.sub("", shopping_name(name).lower()))
+    actual = normalized_name(label)
+    if RAW_GROUPS.search(wanted) and PROCESSED.search(actual) and not PROCESSED.search(wanted):
+        return 0
+    if percent := FAT_PERCENT.search(name):
+        actual_percent = FAT_PERCENT.search(label) or re.search(r"(?<![\d.,])(\d+(?:[.,]\d+)?)\s+(?=\d+\s*(?:г|кг)\b)", label)
+        if not actual_percent or Decimal(actual_percent[1].replace(",", ".")) != Decimal(percent[1].replace(",", ".")):
+            return 0
+    if re.search(r"треск", wanted):
+        if not re.search(r"\bтреск[аиу]\b", actual) or "филе" in wanted and "филе" not in actual.split():
+            return 0
+    stripped = PLAIN.sub("", name.lower()).strip()
+    if score := product_match_score(shopping_name(stripped), label):
+        return score + 2
+    if wanted in {"рыба", "рыбное филе", "филе рыбы", "ягоды"}:
+        return 0
+    wanted_words = set(re.findall(r"[а-яё]+", matching_name(shopping_name(stripped))))
+    actual_words = set(matching_name(shopping_name(label)).split())
+    if not wanted_words or not wanted_words <= actual_words:
+        return 0
+    if ("творог" in wanted_words or "кефир" in wanted_words) and (
+            not actual.startswith(("творог ", "кефир ")) and actual not in {"творог", "кефир"}
+            or re.search(r"ванил|сладк|шоколад|наполнител|фруктов|клубнич|малинов|глазир", actual)):
+        return 0
+    if "яблоки" in wanted_words and not actual.startswith(("яблоко", "яблоки")):
+        return 0
+    return 1
+
+
+def basket_item_matches(name, label):
+    return bool(suitable_product(name, label) or excluded_ingredient("убери " + name, label))
 
 
 def product_match_score(name, label):

@@ -9,7 +9,7 @@ export default function Login() {
   const location = useLocation();
 
   if (loading) return <p role="status">Проверяем сессию…</p>;
-  if (isAuthenticated) return <Navigate to="/home" replace />;
+  if (isAuthenticated) return <Navigate to="/" replace />;
 
   function startLogin() {
     if (location.state?.from) {
@@ -25,7 +25,7 @@ export default function Login() {
       <section className="card auth-card">
         <header className="auth-head">
           <h1 className="auth-title">AURA Fit</h1>
-          <p className="auth-subtitle">Войдите, чтобы открыть свои чаты, прогресс и профиль</p>
+          <p className="auth-subtitle">Войдите, чтобы открыть AURA Chat, прогресс и профиль</p>
         </header>
         {new URLSearchParams(location.search).has("login_error") && (
           <p role="alert" className="field-error">Вход через Яндекс отменён.</p>

@@ -130,18 +130,6 @@ export default function Home() {
               <Icon paths={ICONS.sparkle} size={18} />
               Открыть командный чат
             </button>
-            <button
-              className="btn btn-outline"
-              onClick={() => navigate("/trainer")}
-            >
-              Тренировки
-            </button>
-            <button
-              className="btn btn-outline"
-              onClick={() => navigate("/nutri")}
-            >
-              Питание
-            </button>
           </div>
         </div>
       </div>
@@ -165,7 +153,7 @@ export default function Home() {
           { background: "var(--trainer-soft)", color: "var(--trainer)" },
           "Тренировки",
           "Программа, техника и рабочие веса под ваше оборудование.",
-          "/trainer",
+          "/combined",
           navigate,
         )}
         {featureCard(
@@ -173,7 +161,7 @@ export default function Home() {
           { background: "var(--nutri-soft)", color: "var(--nutri)" },
           "Питание",
           "Рацион и баланс КБЖУ без подсчёта каждой крошки.",
-          "/nutri",
+          "/combined",
           navigate,
         )}
         {featureCard(

@@ -110,7 +110,7 @@ def build_server(client=None, store=None) -> FastMCP:
                 return BasketProduct(product=None, package_grams=None)
             raise ToolError(Unavailable) from None
         return BasketProduct(product=info.product, package_grams=info.package_grams,
-                             sold_by_weight=info.sold_by_weight)
+                             sold_by_weight=info.sold_by_weight, nutrition_per_100g=info.nutrition_per_100g)
 
     @server.tool(name="calculate_nutrition")
     async def calculate_nutrition(product_id: ProductID, grams: Grams) -> Nutrition:

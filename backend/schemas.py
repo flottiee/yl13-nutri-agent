@@ -9,6 +9,8 @@ from pydantic import (
 from catalogue.models import BasketPreview, BasketURL, Product, ProductID
 
 from .baskets import MealPlanState
+from .memory import MemoryKind
+from .memory_extraction import MemoryExtraction
 
 PersonaName = Literal["trainer", "nutri", "combined"]
 AgentName = Literal["trainer", "nutri"]
@@ -76,6 +78,11 @@ class ChatRequest(BaseModel):
     ]
 
 
+class DialogChatRequest(ChatRequest):
+    orchestrated: bool = False
+    timezone: Annotated[str, StringConstraints(max_length=80)] = "UTC"
+
+
 class Source(BaseModel):
     url: str | None = Field(default=None, exclude_if=lambda value: value is None)
     source: str
@@ -96,11 +103,16 @@ class ChatResponse(BaseModel):
     basket_preview: BasketPreview | None = Field(default=None, exclude=True)
     order_product_id: ProductID | None = Field(default=None, exclude=True)
     catalogue_products: list[Product] | None = Field(default=None, exclude=True)
+    catalogue_focus: Product | None = Field(default=None, exclude=True)
+    basket_attempt: bool = Field(default=False, exclude=True)
+    meal_search: bool = Field(default=False, exclude=True)
     catalogue_response: bool = Field(default=False, exclude=True)
     consultation_text: str | None = Field(default=None, exclude=True)
     meal_state: MealPlanState | None = Field(default=None, exclude=True)
     basket_plan_version: int | None = Field(default=None, exclude=True)
     replaces_basket: UUID | None = Field(default=None, exclude=True)
+    memory_extraction: MemoryExtraction | None = Field(default=None, exclude=True)
+    memory_exchange: bool = Field(default=False, exclude=True)
 
 
 class ErrorResponse(BaseModel):
@@ -159,8 +171,13 @@ class MessageExchange(BaseModel):
 
 class StoredExchange(MessageExchange):
     catalogue_products: list[Product] | None = Field(default=None, exclude_if=lambda value: value is None)
+    catalogue_focus: Product | None = Field(default=None, exclude_if=lambda value: value is None)
+    basket_attempt: bool = Field(default=False, exclude_if=lambda value: not value)
+    meal_search: bool = Field(default=False, exclude_if=lambda value: not value)
     catalogue_response: bool = Field(default=False, exclude_if=lambda value: not value)
     consultation_text: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    memory_exchange: bool = Field(default=False, exclude_if=lambda value: not value)
+    memory_clarification: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class MemoryUpdate(BaseModel):
@@ -176,13 +193,20 @@ class MemoryItem(BaseModel):
     content: str
     is_demo: bool
     updated_at: AwareDatetime
+    kind: MemoryKind | None = Field(default=None, exclude_if=lambda value: value is None)
+    subject: ShortText | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class ActionProposal(BaseModel):
-    kind: Literal["demo", "save_memory", "edit_memory", "delete_memory", "create_order", "create_basket"] = "demo"
+    kind: Literal["demo", "save_memory", "edit_memory", "delete_memory", "save_workout",
+                  "edit_workout", "create_order", "create_basket"] = "demo"
     product_id: str | None = None
     memory_id: UUID | None = None
     previous_update: AwareDatetime | None = None
+    memory_kind: MemoryKind | None = Field(default=None, exclude_if=lambda value: value is None)
+    memory_subject: ShortText | None = Field(default=None, exclude_if=lambda value: value is None)
+    journal_entry: JournalEntry | None = Field(default=None, exclude_if=lambda value: value is None)
+    previous_journal: JournalEntry | None = Field(default=None, exclude_if=lambda value: value is None)
     order_id: str | None = None
     basket_items: BasketPreview | None = Field(default=None, exclude_if=lambda value: value is None)
     basket_url: BasketURL | None = Field(default=None, exclude_if=lambda value: value is None)

@@ -73,3 +73,31 @@ export function todayPlanEntry(profile) {
   const weekDay = jsDay === 0 ? 7 : jsDay;
   return (profile.plan ?? []).find((row) => row.day === weekDay) ?? null;
 }
+
+export const ACTIVITY_LABELS = { low: "Низкий", mid: "Умеренный", high: "Высокий" };
+
+/** Базовые параметры профиля, которые собирает знакомство в командном чате. */
+export const ONBOARDING_FIELDS = [
+  { key: "gender", label: "Пол" },
+  { key: "age", label: "Возраст" },
+  { key: "height", label: "Рост" },
+  { key: "weight", label: "Вес" },
+  { key: "goal", label: "Главная цель" },
+  { key: "activity", label: "Уровень активности" },
+];
+
+/** Заполнены ли базовые параметры профиля. */
+export function hasOnboardingProfile(profile) {
+  return ONBOARDING_FIELDS.every(({ key }) => {
+    const value = profile?.[key];
+    return value != null && value !== "";
+  });
+}
+
+/** Список незаполненных базовых полей с их подписями. */
+export function missingOnboardingFields(profile) {
+  return ONBOARDING_FIELDS.filter(({ key }) => {
+    const value = profile?.[key];
+    return value == null || value === "";
+  });
+}

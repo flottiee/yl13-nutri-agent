@@ -37,6 +37,15 @@ def chat_event(event: str, *, level=logging.INFO, **fields) -> None:
     }))
 
 
+def schema_errors(error, fields):
+    # Unknown keys can contain user text. Log only known schema fields and error codes.
+    return sorted({
+        (".".join(part if part in fields else "*" for part in entry["loc"] if isinstance(part, str))
+         or "$") + ":" + entry["type"]
+        for entry in error.errors(include_input=False, include_context=False, include_url=False)
+    })
+
+
 CHAT_ERRORS = {
     429: {"model": ErrorResponse, "description": "Исчерпан лимит запросов"},
     500: {"model": ErrorResponse, "description": "Ошибка обработки сообщения"},

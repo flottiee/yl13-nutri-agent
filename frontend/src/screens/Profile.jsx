@@ -6,6 +6,7 @@ import { useApp } from "../AppContext.jsx";
 import { usePageTitle } from "../lib/usePageTitle.js";
 import { useToast } from "../ui/Toast.jsx";
 import {
+  ACTIVITY_LABELS,
   GENDERS,
   WEEK_DAYS,
   genderLabel,
@@ -20,7 +21,6 @@ const PLAN_STATUSES = {
   planned: { label: "Запланирована", color: "var(--text-light)" },
   done: { label: "Выполнена", color: "var(--nutri)" },
 };
-const ACTIVITY_LABELS = { low: "Низкий", mid: "Умеренный", high: "Высокий" };
 
 function weightValue(value) {
   return value != null && Number.isFinite(Number(value))
@@ -61,7 +61,9 @@ function ProfileView({ onEdit }) {
     genderLabel(profile.gender),
     profile.age != null ? `${profile.age} лет` : null,
     profile.height != null ? `Рост ${profile.height} см` : null,
-    profile.activity ? `Активность: ${ACTIVITY_LABELS[profile.activity].toLowerCase()}` : null,
+    profile.activity
+      ? `Активность: ${ACTIVITY_LABELS[profile.activity].toLowerCase()}`
+      : null,
     profile.medicalRestrictions ? "Указаны медицинские ограничения" : null,
   ].filter(Boolean);
 
@@ -213,7 +215,8 @@ function ProfileView({ onEdit }) {
             <div className="label">Целевое соотношение КБЖУ</div>
             <div className="profile-placeholder">
               <p>
-                Обсудите ориентир КБЖУ с нутрициологом и сохраните его в профиле.
+                Обсудите ориентир КБЖУ с нутрициологом и сохраните его в
+                профиле.
               </p>
               <Link className="btn btn-outline btn-sm" to="/nutri">
                 <Icon paths={ICONS.nutri} size={14} /> Спросить нутрициолога
@@ -247,9 +250,7 @@ function ProfileView({ onEdit }) {
           ))
         ) : (
           <div className="profile-placeholder">
-            <p>
-              Обсудите план с тренером и сохраните его в профиле.
-            </p>
+            <p>Обсудите план с тренером и сохраните его в профиле.</p>
             <Link className="btn btn-outline btn-sm" to="/trainer">
               <Icon paths={ICONS.trainer} size={14} /> Спросить тренера
             </Link>
@@ -347,12 +348,14 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
       goalNote: form.goalNote.trim(),
     };
 
-    const toNumber = (value) => value === "" ? null : Number(value);
+    const toNumber = (value) => (value === "" ? null : Number(value));
     const pcts = [form.proteinPct, form.fatPct, form.carbsPct].map(toNumber);
     if (pcts.every((value) => value !== null)) {
       const total = pcts.reduce((sum, value) => sum + value, 0);
       if (total !== 100) {
-        setError(`Сумма процентов Б/Ж/У должна равняться 100 (сейчас: ${total}).`);
+        setError(
+          `Сумма процентов Б/Ж/У должна равняться 100 (сейчас: ${total}).`,
+        );
         return;
       }
     }
@@ -360,8 +363,12 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
     next.calories = toNumber(form.calories);
     next.plan = plan
       .filter((row) => row.title.trim())
-      .map((row) => ({ ...row, day: Number(row.day), title: row.title.trim(),
-        description: row.description.trim() }));
+      .map((row) => ({
+        ...row,
+        day: Number(row.day),
+        title: row.title.trim(),
+        description: row.description.trim(),
+      }));
 
     setSaving(true);
     setError(null);
@@ -381,16 +388,17 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
         <div className="page-header" style={{ marginBottom: 20 }}>
           <div>
             <h1 className="page-title">Редактирование профиля</h1>
-            <p className="page-subtitle">
-              Параметры сохраняются в аккаунте
-            </p>
+            <p className="page-subtitle">Параметры сохраняются в аккаунте</p>
           </div>
         </div>
 
         <div className="form-row">
           <div className="field">
-            <label className="field-label" htmlFor="profile-name">Имя</label>
-            <input id="profile-name"
+            <label className="field-label" htmlFor="profile-name">
+              Имя
+            </label>
+            <input
+              id="profile-name"
               className="input"
               type="text"
               maxLength={80}
@@ -399,8 +407,11 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
             />
           </div>
           <div className="field">
-            <label className="field-label" htmlFor="profile-gender">Пол</label>
-            <select id="profile-gender"
+            <label className="field-label" htmlFor="profile-gender">
+              Пол
+            </label>
+            <select
+              id="profile-gender"
               className="select"
               value={form.gender}
               onChange={setField("gender")}
@@ -417,8 +428,11 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
         <div style={{ height: 14 }} />
         <div className="form-row">
           <div className="field">
-            <label className="field-label" htmlFor="profile-age">Возраст, лет</label>
-            <input id="profile-age"
+            <label className="field-label" htmlFor="profile-age">
+              Возраст, лет
+            </label>
+            <input
+              id="profile-age"
               className="input"
               type="number"
               min="10"
@@ -428,8 +442,11 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
             />
           </div>
           <div className="field">
-            <label className="field-label" htmlFor="profile-height">Рост, см</label>
-            <input id="profile-height"
+            <label className="field-label" htmlFor="profile-height">
+              Рост, см
+            </label>
+            <input
+              id="profile-height"
               className="input"
               type="number"
               min="100"
@@ -442,8 +459,11 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
         <div style={{ height: 14 }} />
         <div className="form-row">
           <div className="field">
-            <label className="field-label" htmlFor="profile-weight">Текущий вес, кг</label>
-            <input id="profile-weight"
+            <label className="field-label" htmlFor="profile-weight">
+              Текущий вес, кг
+            </label>
+            <input
+              id="profile-weight"
               className="input"
               type="number"
               step="0.1"
@@ -454,8 +474,11 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
             />
           </div>
           <div className="field">
-            <label className="field-label" htmlFor="profile-targetWeight">Целевой вес, кг</label>
-            <input id="profile-targetWeight"
+            <label className="field-label" htmlFor="profile-targetWeight">
+              Целевой вес, кг
+            </label>
+            <input
+              id="profile-targetWeight"
               className="input"
               type="number"
               step="0.1"
@@ -468,8 +491,11 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
         </div>
         <div style={{ height: 14 }} />
         <div className="field">
-          <label className="field-label" htmlFor="profile-goal">Главная цель</label>
-          <textarea id="profile-goal"
+          <label className="field-label" htmlFor="profile-goal">
+            Главная цель
+          </label>
+          <textarea
+            id="profile-goal"
             className="textarea"
             rows={2}
             maxLength={300}
@@ -479,8 +505,11 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
         </div>
         <div style={{ height: 14 }} />
         <div className="field">
-          <label className="field-label" htmlFor="profile-goalNote">Примечание к цели (срок, темп)</label>
-          <input id="profile-goalNote"
+          <label className="field-label" htmlFor="profile-goalNote">
+            Примечание к цели (срок, темп)
+          </label>
+          <input
+            id="profile-goalNote"
             className="input"
             type="text"
             maxLength={200}
@@ -491,30 +520,48 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
 
         <div className="form-row" style={{ marginTop: 14 }}>
           <div className="field">
-            <label className="field-label" htmlFor="profile-activity">Уровень активности</label>
-            <select id="profile-activity" className="select" value={form.activity} onChange={setField("activity")}>
+            <label className="field-label" htmlFor="profile-activity">
+              Уровень активности
+            </label>
+            <select
+              id="profile-activity"
+              className="select"
+              value={form.activity}
+              onChange={setField("activity")}
+            >
               <option value="">Не указан</option>
               {Object.entries(ACTIVITY_LABELS).map(([value, label]) => (
-                <option key={value} value={value}>{label}</option>
+                <option key={value} value={value}>
+                  {label}
+                </option>
               ))}
             </select>
           </div>
           <div className="field">
-            <label className="field-label" htmlFor="profile-restrictions">Медицинские ограничения</label>
-            <input id="profile-restrictions" className="input" type="text" maxLength={200}
-              placeholder="Заполните при наличии" value={form.medicalRestrictions}
-              onChange={setField("medicalRestrictions")} />
+            <label className="field-label" htmlFor="profile-restrictions">
+              Медицинские ограничения
+            </label>
+            <input
+              id="profile-restrictions"
+              className="input"
+              type="text"
+              maxLength={200}
+              placeholder="Заполните при наличии"
+              value={form.medicalRestrictions}
+              onChange={setField("medicalRestrictions")}
+            />
           </div>
         </div>
 
         <div style={{ height: 14 }} />
-        <div className="label">
-          Сохранённый ориентир КБЖУ
-        </div>
+        <div className="label">Сохранённый ориентир КБЖУ</div>
         <div className="form-row-4">
           <div className="field">
-            <label className="field-label" htmlFor="profile-calories">Калории, ккал / день</label>
-            <input id="profile-calories"
+            <label className="field-label" htmlFor="profile-calories">
+              Калории, ккал / день
+            </label>
+            <input
+              id="profile-calories"
               className="input"
               type="number"
               min="800"
@@ -524,8 +571,11 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
             />
           </div>
           <div className="field">
-            <label className="field-label" htmlFor="profile-proteinPct">Белки, %</label>
-            <input id="profile-proteinPct"
+            <label className="field-label" htmlFor="profile-proteinPct">
+              Белки, %
+            </label>
+            <input
+              id="profile-proteinPct"
               className="input"
               type="number"
               min="5"
@@ -535,8 +585,11 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
             />
           </div>
           <div className="field">
-            <label className="field-label" htmlFor="profile-fatPct">Жиры, %</label>
-            <input id="profile-fatPct"
+            <label className="field-label" htmlFor="profile-fatPct">
+              Жиры, %
+            </label>
+            <input
+              id="profile-fatPct"
               className="input"
               type="number"
               min="5"
@@ -546,8 +599,11 @@ function ProfileEdit({ onCancel, onSaved, onError, saveProfile }) {
             />
           </div>
           <div className="field">
-            <label className="field-label" htmlFor="profile-carbsPct">Углеводы, %</label>
-            <input id="profile-carbsPct"
+            <label className="field-label" htmlFor="profile-carbsPct">
+              Углеводы, %
+            </label>
+            <input
+              id="profile-carbsPct"
               className="input"
               type="number"
               min="5"

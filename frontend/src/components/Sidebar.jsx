@@ -25,25 +25,6 @@ const NAV_ITEMS = [
     badge: "2 в 1",
     highlight: true,
   },
-  {
-    group: "agents",
-    icon: ICONS.folder,
-    label: "AI-агенты",
-    items: [
-      {
-        to: "/trainer",
-        icon: ICONS.trainer,
-        label: "AI-Тренер",
-        title: "AI-Тренер",
-      },
-      {
-        to: "/nutri",
-        icon: ICONS.nutri,
-        label: "AI-Нутрициолог",
-        title: "AI-Нутрициолог",
-      },
-    ],
-  },
   { to: "/progress", icon: ICONS.chart, label: "Прогресс", title: "Прогресс" },
   { to: "/profile", icon: ICONS.user, label: "Профиль", title: "Профиль" },
 ];
@@ -55,19 +36,7 @@ export default function Sidebar() {
   const navigate = useNavigate();
   const { toastError } = useToast();
   const [leaving, setLeaving] = useState(false);
-  const [agentsOpen, setAgentsOpen] = useState(true);
-
-  const items = NAV_ITEMS.map((item) =>
-    item.group
-      ? {
-          ...item,
-          items: item.items.filter((sub) => sub.public || isAuthenticated),
-        }
-      : item,
-  ).filter((item) =>
-    item.group ? item.items.length > 0 : item.public || isAuthenticated,
-  );
-  const showAgents = sidebarCollapsed || agentsOpen;
+  const items = NAV_ITEMS.filter((item) => item.public || isAuthenticated);
 
   async function handleLogout() {
     setLeaving(true);
@@ -103,46 +72,7 @@ export default function Sidebar() {
 
         <div className="nav-section-label">Навигация</div>
         <nav className="nav-list">
-          {items.map((item) =>
-            item.group ? (
-              <div className="nav-group" key={item.group}>
-                {!sidebarCollapsed && (
-                  <button
-                    className="nav-item nav-group-toggle"
-                    type="button"
-                    title={item.label}
-                    aria-expanded={agentsOpen}
-                    onClick={() => setAgentsOpen((open) => !open)}
-                  >
-                    <Icon paths={item.icon} size={20} />
-                    <span className="sidebar-label">{item.label}</span>
-                    <span
-                      className="nav-caret sidebar-label"
-                      aria-hidden="true"
-                    >
-                      <Icon paths={ICONS.chevron} size={16} />
-                    </span>
-                  </button>
-                )}
-                {showAgents && (
-                  <div className="nav-sub">
-                    {item.items.map((sub) => (
-                      <NavLink
-                        key={sub.to}
-                        to={sub.to}
-                        title={sub.title}
-                        className={({ isActive }) =>
-                          `nav-item nav-subitem${isActive ? " active" : ""}`
-                        }
-                      >
-                        <Icon paths={sub.icon} size={20} />
-                        <span className="sidebar-label">{sub.label}</span>
-                      </NavLink>
-                    ))}
-                  </div>
-                )}
-              </div>
-            ) : (
+          {items.map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
@@ -159,8 +89,7 @@ export default function Sidebar() {
                   <span className="nav-badge sidebar-label">{item.badge}</span>
                 )}
               </NavLink>
-            ),
-          )}
+          ))}
         </nav>
       </div>
 

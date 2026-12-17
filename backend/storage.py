@@ -1,10 +1,11 @@
+import re
 import sqlite3
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from .baskets import MealPlanState
-from .memory import fact_key, fact_text
-from .schemas import ActionProposal, Dialog, HistoryMessage, MemoryItem, MessageExchange, StoredExchange
+from .memory import fact_text, memory_key
+from .schemas import ActionProposal, Dialog, HistoryMessage, JournalEntry, MemoryItem, MessageExchange, StoredExchange
 
 
 def migrate(connection: sqlite3.Connection):
@@ -93,6 +94,28 @@ def touch_account_revision(connection: sqlite3.Connection, user_id: str) -> None
            ON CONFLICT(user_id) DO UPDATE SET revision = revision + 1""",
         (user_id,),
     )
+
+
+def insert_journal_entry(connection, user_id, entry):
+    return bool(connection.execute(
+        """INSERT INTO training_journal (user_id, id, date, payload)
+           SELECT ?, ?, ?, ? WHERE NOT EXISTS (
+               SELECT 1 FROM deleted_journal_entries WHERE user_id = ? AND id = ?
+           )
+           ON CONFLICT(user_id, id) DO NOTHING""",
+        (user_id, str(entry.id), entry.date.isoformat(), entry.model_dump_json(), user_id, str(entry.id)),
+    ).rowcount)
+
+
+def same_workout(left, right):
+    def key(entry):
+        name = fact_text(entry.name)
+        if entry.kind == "strength" and name == "жим лежа":
+            name = "жим штанги лежа"
+        details = re.sub(r"(?<=\d)\s*[xх×]\s*(?=\d)", " × ", entry.secondary, flags=re.I)
+        return entry.date, entry.kind, name, entry.value, fact_text(details)
+
+    return key(left) == key(right)
 
 
 def reserve_live_chat(connection: sqlite3.Connection, day: str, limit: int) -> bool:
@@ -256,29 +279,30 @@ class DialogStore:
     def profile(self, limit=None):
         items = {}
         for item in self._active_facts():
-            items.setdefault(fact_key(item.content), item)
+            items.setdefault(memory_key(item.content, item.kind, item.subject), item)
             if limit is not None and len(items) >= limit:
                 break
         return list(items.values())
 
-    def same_preference(self, content):
-        key = fact_key(content)
-        return next((item for item in self._active_facts() if fact_key(item.content) == key), None)
+    def same_preference(self, content, kind=None, subject=None):
+        key = memory_key(content, kind, subject)
+        return next((item for item in self._active_facts()
+                     if memory_key(item.content, item.kind, item.subject) == key), None)
 
     def _supersede_facts(self, keys, keep_id=None):
         ids = [(self.user_id, str(item.id)) for item in self._active_facts()
-               if item.id != keep_id and fact_key(item.content) in keys]
+               if item.id != keep_id and memory_key(item.content, item.kind, item.subject) in keys]
         self.connection.executemany("UPDATE profile SET superseded=1 WHERE user_id=? AND id=?", ids)
 
     def _apply_memory(self, action):
         if action.kind == "save_memory":
-            current = self.same_preference(action.description)
+            current = self.same_preference(action.description, action.memory_kind, action.memory_subject)
             if current:
                 if fact_text(current.content) != fact_text(action.description):
                     action.status = "stale"
                 return
             item = MemoryItem(id=uuid4(), content=action.description, is_demo=False,
-                              updated_at=datetime.now(UTC))
+                              updated_at=datetime.now(UTC), kind=action.memory_kind, subject=action.memory_subject)
             self.connection.execute("INSERT INTO profile (id, owner, user_id, payload) VALUES (?, '', ?, ?)",
                                     (str(item.id), self.user_id, item.model_dump_json()))
         else:
@@ -287,26 +311,60 @@ class DialogStore:
                 (self.user_id, str(action.memory_id)),
             ).fetchone()
             item = MemoryItem.model_validate_json(row[0]) if row else None
-            current = self.same_preference(item.content) if item else None
+            current = self.same_preference(item.content, item.kind, item.subject) if item else None
             if (item is None or item.updated_at != action.previous_update
                     or current is None or current.id != item.id):
                 action.status = "stale"
                 return
-            old_key = fact_key(item.content)
+            old_key = memory_key(item.content, item.kind, item.subject)
             if action.kind == "delete_memory":
                 self._supersede_facts({old_key}, keep_id=item.id)
                 self.connection.execute("DELETE FROM profile WHERE user_id=? AND id=?", (self.user_id, str(item.id)))
             else:
-                new_key = fact_key(action.description)
-                conflict = self.same_preference(action.description) if new_key != old_key else None
+                new_key = memory_key(action.description, action.memory_kind, action.memory_subject)
+                conflict = (self.same_preference(action.description, action.memory_kind, action.memory_subject)
+                            if new_key != old_key else None)
                 if conflict is not None:
                     action.status = "stale"
                     return
                 item.content = action.description
+                item.kind = action.memory_kind
+                item.subject = action.memory_subject
                 item.updated_at = datetime.now(UTC)
                 self._supersede_facts({old_key}, keep_id=item.id)
                 self.connection.execute("UPDATE profile SET payload=? WHERE user_id=? AND id=?",
                                         (item.model_dump_json(), self.user_id, str(item.id)))
+        touch_account_revision(self.connection, self.user_id)
+
+    def _apply_workout(self, action):
+        entry = action.journal_entry
+        previous = action.previous_journal
+        if entry is None or (action.kind == "edit_workout" and (previous is None or entry.id != previous.id)):
+            action.status = "stale"
+            return
+        rows = self.connection.execute(
+            "SELECT payload FROM training_journal WHERE user_id=? AND (date=? OR id=?)",
+            (self.user_id, entry.date.isoformat(), str(entry.id)),
+        )
+        current = [JournalEntry.model_validate_json(payload) for payload, in rows]
+        if previous is not None and previous not in current:
+            action.status = "stale"
+            return
+        duplicate = next((row for row in current if same_workout(row, entry)), None)
+        if duplicate:
+            if previous is not None and duplicate.id != previous.id:
+                action.status = "stale"
+            else:
+                action.journal_entry = duplicate
+            return
+        if previous is not None:
+            self.connection.execute(
+                "UPDATE training_journal SET date=?, payload=? WHERE user_id=? AND id=?",
+                (entry.date.isoformat(), entry.model_dump_json(), self.user_id, str(entry.id)),
+            )
+        elif not insert_journal_entry(self.connection, self.user_id, entry):
+            action.status = "stale"
+            return
         touch_account_revision(self.connection, self.user_id)
 
     def recent(self, dialog_id, limit=16, *, oldest=False) -> list[tuple[StoredExchange, int | None]]:
@@ -319,6 +377,18 @@ class DialogStore:
         )
         return [(StoredExchange.model_validate_json(payload), revision)
                 for payload, revision in reversed(rows.fetchall())]
+
+    def shopping_history(self, dialog_id):
+        rows = self.connection.execute(
+            """SELECT payload FROM exchanges
+               WHERE dialog_id=(SELECT id FROM dialogs WHERE id=? AND user_id=?)
+                 AND (json_type(payload, '$.catalogue_products') = 'array'
+                      OR json_extract(payload, '$.catalogue_focus') IS NOT NULL
+                      OR json_extract(payload, '$.basket_attempt') = 1)
+               ORDER BY rowid DESC LIMIT 16""",
+            (str(dialog_id), self.user_id),
+        )
+        return [StoredExchange.model_validate_json(payload) for payload, in reversed(rows.fetchall())]
 
     def meal_state(self, dialog_id: UUID) -> MealPlanState | None:
         row = self.connection.execute(
@@ -365,5 +435,7 @@ class DialogStore:
                 action.status = "processing"
             elif confirm and action.kind in ("save_memory", "edit_memory", "delete_memory"):
                 self._apply_memory(action)
+            elif confirm and action.kind in ("save_workout", "edit_workout"):
+                self._apply_workout(action)
             self.update_action(dialog_id, action)
         return action, True

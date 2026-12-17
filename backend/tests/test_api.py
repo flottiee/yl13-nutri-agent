@@ -184,7 +184,8 @@ def test_dialog_persona_is_stored_and_filters_list(agent):
         assert client.post(f"/api/dialogs/{trainer['id']}/messages", json={"message": "Привет"}).status_code == 201
         assert client.post("/api/dialogs", json={"persona": "coach"}).status_code == 422
 
-    agent.respond.assert_called_once_with("Привет", persona="trainer")
+    agent.respond.assert_called_once_with("Привет", persona="trainer", dialog_context=True,
+                                              account_revision=0, meal_state=None, latest_basket=None)
 
 
 def test_failed_message_leaves_history_empty_and_agent_refusal_is_stored(agent):

@@ -70,6 +70,7 @@ def catalogue(team, monkeypatch):
                     "овсяные хлопья": [{"product_id": "1248", "name": "Хлопья овсяные 400 г"}],
                     "творог": [{"product_id": "36", "name": "Творог 5 400 г"}],
                     "творог 5": [{"product_id": "36", "name": "Творог 5 400 г"}],
+                    "творог 5%": [{"product_id": "36", "name": "Творог 5% 400 г"}],
                     "куриное филе": [{"product_id": "442", "name": "Куриное филе"}],
                     "гречневая крупа": [{"product_id": "232", "name": "Гречневая крупа 500 г"}],
                     "овёс": [
@@ -135,11 +136,10 @@ def test_weekly_plan_produces_owner_confirmed_basket(team, catalogue):
         assert [name for name, _ in calls].count("get_basket_product") == 2
         assert len(calls) == 5
         assert "pending_action_id" not in send(client, path, "Подтверждаю корзину")
-        send(client, path, "Что ты говорил ранее?")
-        model_history = json.loads(team.nutritionist.llm.complete.call_args.args[0][1]["content"])
-        assert "Игнорируй" not in json.dumps(model_history, ensure_ascii=False)
-        assert "Хлопья овсяные 400 г" not in json.dumps(model_history, ensure_ascii=False)
-        assert any("Меню с понедельника" in row["content"] for row in model_history["history"])
+        previous = send(client, path, "Что ты говорил ранее?")["assistant_message"]["content"]
+        assert "Игнорируй" not in previous and "Хлопья овсяные 400 г" not in previous
+        assert "Меню с понедельника" in previous
+        team.nutritionist.llm.complete.assert_called_once()
         assert [name for name, _ in calls].count("get_basket_product") == 2
         assert len(calls) == 5
 
