@@ -5,10 +5,22 @@
 import { useEffect, useRef, useState } from "react";
 
 import { api } from "../api.js";
+import { useApp } from "../AppContext.jsx";
 import { renderMarkdown } from "../lib/markdown.js";
 import { formatTime } from "../lib/format.js";
 import { loadJSON, saveJSON } from "../lib/storage.js";
 import { usePageTitle } from "../lib/usePageTitle.js";
+import {
+  hasOnboardingProfile,
+  missingOnboardingFields,
+} from "../store/profile.js";
+import {
+  ONBOARDING_INTRO,
+  ONBOARDING_REQUEST,
+  parseProfileAnswer,
+  describeDraft,
+  missingText,
+} from "../chat/profileOnboarding.js";
 import { useToast } from "../ui/Toast.jsx";
 import Modal from "../ui/Modal.jsx";
 import { Icon, ICONS } from "../ui/Icons.jsx";
@@ -43,6 +55,7 @@ const BASKET_URL =
 export default function Chat({ persona }) {
   usePageTitle(persona.screenTitle);
   const { toastSuccess, toastError } = useToast();
+  const { profile, saveProfile } = useApp();
 
   const [dialogs, setDialogs] = useState([]);
   const [loadError, setLoadError] = useState(null);
@@ -64,6 +77,16 @@ export default function Chat({ persona }) {
   const [panelError, setPanelError] = useState(null);
   const [editingMemoryId, setEditingMemoryId] = useState(null);
   const [modal, setModal] = useState(null); // { type: "new-dialog" } | { type: "delete-memory", item }
+  const [onboardingLog, setOnboardingLog] = useState([]);
+  const [onboardingDraft, setOnboardingDraft] = useState(null);
+  const [onboardingStep, setOnboardingStep] = useState("ask");
+  const [onboardingSkipped, setOnboardingSkipped] = useState(false);
+
+  // Знакомство с анкетой: только в командном чате и пока профиль не заполнен.
+  const onboardingActive =
+    persona.key === "combined" &&
+    !onboardingSkipped &&
+    !hasOnboardingProfile(profile);
 
   const dialogIdRef = useRef(dialogId);
   const dialogRequest = useRef(0);
@@ -79,7 +102,15 @@ export default function Chat({ persona }) {
   useEffect(() => {
     const box = messagesBoxRef.current;
     if (box) box.scrollTop = box.scrollHeight;
-  }, [history, optimistic, historyError, loadError, dialogId]);
+  }, [
+    history,
+    optimistic,
+    historyError,
+    loadError,
+    dialogId,
+    onboardingLog,
+    onboardingStep,
+  ]);
 
   // Поле ввода растёт по вертикали под длинный промпт (до 160px).
   useEffect(() => {
@@ -215,6 +246,12 @@ export default function Chat({ persona }) {
   async function sendMessage(rawText) {
     const text = (rawText ?? input).trim();
     if (!text || sending) return;
+
+    if (onboardingActive) {
+      setInput("");
+      handleOnboardingAnswer(text);
+      return;
+    }
 
     setSending(true);
     let id = dialogIdRef.current;
@@ -375,7 +412,133 @@ export default function Chat({ persona }) {
     );
   }
 
+  function handleOnboardingAnswer(text) {
+    // Дозаполняем черновик: повторный ответ не должен терять уже распознанные поля.
+    const parsed = parseProfileAnswer(text);
+    const merged = { ...(onboardingDraft ?? {}) };
+    for (const [key, value] of Object.entries(parsed)) {
+      if (value !== null && value !== "") merged[key] = value;
+    }
+    const missing = missingOnboardingFields(merged);
+    const stamp = () => new Date().toISOString();
+    setOnboardingDraft(merged);
+    setOnboardingLog((log) => [...log, { role: "user", text, at: stamp() }]);
+    if (missing.length) {
+      setOnboardingStep("ask");
+      setOnboardingLog((log) => [
+        ...log,
+        {
+          role: "assistant",
+          text: missingText(missing.map((field) => field.label)),
+          at: stamp(),
+        },
+      ]);
+      return;
+    }
+    setOnboardingStep("confirm");
+    setOnboardingLog((log) => [
+      ...log,
+      { role: "assistant", text: describeDraft(merged), at: stamp() },
+    ]);
+  }
+
+  async function confirmOnboarding() {
+    setOnboardingStep("saving");
+    try {
+      await saveProfile({ ...profile, ...onboardingDraft });
+      toastSuccess("Данные сохранены в профиль");
+      setOnboardingLog((log) => [
+        ...log,
+        {
+          role: "assistant",
+          text:
+            "Готово! Параметры сохранены в профиль. Теперь я подберу план " +
+            "тренировок и рацион точнее.",
+          at: new Date().toISOString(),
+        },
+      ]);
+      setOnboardingStep("done");
+    } catch (error) {
+      toastError(error);
+      setOnboardingStep("confirm");
+    }
+  }
+
+  function restartOnboarding() {
+    setOnboardingDraft(null);
+    setOnboardingLog([]);
+    setOnboardingStep("ask");
+  }
+
+  function renderOnboarding() {
+    return [
+      <div className="msg ai" key="onboarding-intro">
+        <div
+          className="msg-bubble"
+          dangerouslySetInnerHTML={{ __html: renderMarkdown(ONBOARDING_INTRO) }}
+        />
+      </div>,
+      <div className="msg ai" key="onboarding-request">
+        <div
+          className="msg-bubble"
+          dangerouslySetInnerHTML={{
+            __html: renderMarkdown(ONBOARDING_REQUEST),
+          }}
+        />
+      </div>,
+      ...onboardingLog.map((entry, index) => (
+        <div
+          className={`msg ${entry.role === "user" ? "user" : "ai"}`}
+          key={`onboarding-${index}`}
+        >
+          {entry.role === "user" ? (
+            <div className="msg-bubble">{entry.text}</div>
+          ) : (
+            <div
+              className="msg-bubble"
+              dangerouslySetInnerHTML={{ __html: renderMarkdown(entry.text) }}
+            />
+          )}
+          <span className="msg-time">{formatTime(entry.at)}</span>
+        </div>
+      )),
+      onboardingStep === "confirm" && (
+        <div className="onboarding-confirm" key="onboarding-confirm">
+          <button
+            className="btn btn-primary"
+            type="button"
+            onClick={confirmOnboarding}
+          >
+            Сохранить в профиль
+          </button>
+          <button
+            className="btn btn-outline"
+            type="button"
+            onClick={restartOnboarding}
+          >
+            Заполнить заново
+          </button>
+        </div>
+      ),
+      onboardingStep === "saving" && (
+        <div className="spinner" key="onboarding-saving" />
+      ),
+      onboardingStep === "ask" && onboardingLog.length === 0 && (
+        <div className="onboarding-confirm" key="onboarding-skip">
+          <button
+            className="btn btn-outline btn-sm"
+            type="button"
+            onClick={() => setOnboardingSkipped(true)}
+          >
+            Заполнить позже
+          </button>
+        </div>
+      ),
+    ];
+  }
+
   function renderMessages() {
+    if (onboardingActive) return renderOnboarding();
     if (history === null) return <div className="spinner" />;
 
     if (historyError) {
@@ -720,12 +883,12 @@ export default function Chat({ persona }) {
           </div>
 
           <div className="chat-messages" ref={messagesBoxRef}>
-            {dialogId || historyError || history === null
+            {onboardingActive || dialogId || historyError || history === null
               ? renderMessages()
               : renderEmptyState()}
           </div>
 
-          {!loadError && (
+          {!loadError && !onboardingActive && (
             <div className="chat-quick-prompts">
               {persona.quickPrompts.map((item) => (
                 <button
@@ -747,7 +910,11 @@ export default function Chat({ persona }) {
               className="chat-input"
               rows={1}
               maxLength={4000}
-              placeholder={persona.placeholder}
+              placeholder={
+                onboardingActive
+                  ? "Пол, возраст, рост, вес, цель, активность…"
+                  : persona.placeholder
+              }
               value={input}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={(event) => {
